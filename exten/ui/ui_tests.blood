@@ -157,3 +157,55 @@ test "a11y tree stores and clears semantic nodes" {
     tree.clear()
     assert tree.len() == 0
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_list(
+    container: UiRect,
+    cfg: UIListLayout,
+    items: [ListItemSpec],
+    metrics: UiMetrics,
+    mut out: Vec<UiRect>,
+) {
+    compute_list_layout(container, cfg, items, metrics, mut out)
+}
+
+test "list layout column distributes fill weights with gap and density" {
+    let m = UiMetrics { density: 1.0, font_scale: 1.0 }
+    let container = UiRect.new(0.0, 0.0, 300.0, 220.0)
+    let specs: Vec<ListItemSpec> = [
+        ListItemSpec.fixed_h(40.0),
+        ListItemSpec.fill(1.0),
+        ListItemSpec.fill(2.0),
+    ]
+    let out: Vec<UiRect> = Vec.with_capacity(4)
+    run_zero_alloc_list(container, UIListLayout.column(10.0), specs.view_of(), m, mut out)
+
+    assert out.len() == 3
+    // Remaining after 40 fixed + 20 gaps = 160 -> wait: 160 / 3 weights
+    assert out[0].h == 40.0
+    assert out[1].y == 50.0
+    assert out[0].w == 300.0
+    assert (out[2].h - out[1].h * 2.0).abs() < 0.01
+}
+
+test "list layout row supports space_between and center cross align" {
+    let m = UiMetrics { density: 1.0, font_scale: 1.0 }
+    let container = UiRect.new(10.0, 20.0, 200.0, 60.0)
+    let cfg = UIListLayout {
+        direction: .Row,
+        gap_dp: 0.0,
+        main_align: .SpaceBetween,
+        cross_align: .Center,
+    }
+    let specs: Vec<ListItemSpec> = [
+        ListItemSpec.sized(40.0, 20.0),
+        ListItemSpec.sized(40.0, 40.0),
+    ]
+    let out: Vec<UiRect> = Vec.with_capacity(4)
+    compute_list_layout(container, cfg, specs.view_of(), m, mut out)
+
+    assert out[0].x == 10.0
+    assert out[0].y == 40.0
+    assert out[1].x == 170.0
+    assert out[1].y == 30.0
+}

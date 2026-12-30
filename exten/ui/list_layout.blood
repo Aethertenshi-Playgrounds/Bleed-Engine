@@ -1,0 +1,185 @@
+namespace exten.ui
+
+/// Layout axis for `UIListLayout`.
+@derive(Copy, Eq)
+pub enum ListDirection {
+    Column
+    Row
+}
+
+/// Main-axis distribution when children do not fill the container.
+@derive(Copy, Eq)
+pub enum MainAlign {
+    Start
+    Center
+    End
+    SpaceBetween
+}
+
+/// Cross-axis alignment inside the container.
+@derive(Copy, Eq)
+pub enum CrossAlign {
+    Start
+    Center
+    End
+    Stretch
+}
+
+/// Sizing rule along either the main or cross axis (in `dp` or flex weight).
+@derive(Copy)
+pub enum SizeMode {
+    Fixed { dp: f32 }
+    Wrap { dp: f32 }
+    Fill { weight: f32 }
+}
+
+/// Sizing specification for a single child inside `UIListLayout`.
+@derive(Copy)
+pub struct ListItemSpec {
+    pub main: SizeMode
+    pub cross: SizeMode
+}
+
+pub fn ListItemSpec.fixed_h(h_dp: f32) -> ListItemSpec {
+    ListItemSpec {
+        main: .Fixed { dp: h_dp },
+        cross: .Fill { weight: 1.0 },
+    }
+}
+
+pub fn ListItemSpec.fill(weight: f32) -> ListItemSpec {
+    ListItemSpec {
+        main: .Fill { weight },
+        cross: .Fill { weight: 1.0 },
+    }
+}
+
+pub fn ListItemSpec.sized(main_dp: f32, cross_dp: f32) -> ListItemSpec {
+    ListItemSpec {
+        main: .Fixed { dp: main_dp },
+        cross: .Fixed { dp: cross_dp },
+    }
+}
+
+/// Row/column flex layout configuration with gap and alignment.
+@derive(Copy)
+pub struct UIListLayout {
+    pub direction: ListDirection
+    pub gap_dp: f32
+    pub main_align: MainAlign
+    pub cross_align: CrossAlign
+}
+
+pub fn UIListLayout.column(gap_dp: f32) -> UIListLayout {
+    UIListLayout {
+        direction: .Column,
+        gap_dp,
+        main_align: .Start,
+        cross_align: .Stretch,
+    }
+}
+
+pub fn UIListLayout.row(gap_dp: f32) -> UIListLayout {
+    UIListLayout {
+        direction: .Row,
+        gap_dp,
+        main_align: .Start,
+        cross_align: .Stretch,
+    }
+}
+
+/// Resolves `items` into `out` rectangles inside `container` using `metrics.dp`.
+/// Zero heap allocations when `out` already has capacity `>= items.len()`.
+pub fn compute_list_layout(
+    container: UiRect,
+    cfg: UIListLayout,
+    items: [ListItemSpec],
+    metrics: UiMetrics,
+    mut out: Vec<UiRect>,
+) {
+    out.clear()
+    let count = items.len()
+    if count == 0 {
+        return
+    }
+
+    let is_row = cfg.direction is .Row
+    let main_avail = if is_row { container.w } else { container.h }
+    let cross_avail = if is_row { container.h } else { container.w }
+    let gap_px = metrics.dp(cfg.gap_dp)
+    let total_gap = if count > 1 { gap_px * (count - 1).to_f32() } else { 0.0 }
+
+    let fixed_sum: f32 = 0.0
+    let fill_weight: f32 = 0.0
+    for i in 0..count {
+        match items[i].main {
+            .Fixed { dp } => { fixed_sum += metrics.dp(dp) }
+            .Wrap { dp } => { fixed_sum += metrics.dp(dp) }
+            .Fill { weight } => {
+                if weight > 0.0 {
+                    fill_weight += weight
+                }
+            }
+        }
+    }
+
+    let remaining = main_avail - fixed_sum - total_gap
+    let flex_space = if remaining > 0.0 { remaining } else { 0.0 }
+    let used_main = if fill_weight > 0.0 {
+        fixed_sum + flex_space + total_gap
+    } else {
+        fixed_sum + total_gap
+    }
+    let leftover = if main_avail > used_main { main_avail - used_main } else { 0.0 }
+
+    let cursor: f32 = match cfg.main_align {
+        .Start => 0.0
+        .Center => leftover * 0.5
+        .End => leftover
+        .SpaceBetween => 0.0
+    }
+    let extra_gap: f32 = if cfg.main_align is .SpaceBetween && count > 1 {
+        leftover / (count - 1).to_f32()
+    } else {
+        0.0
+    }
+
+    for i in 0..count {
+        let item = items[i]
+        let main_sz: f32 = match item.main {
+            .Fixed { dp } => metrics.dp(dp)
+            .Wrap { dp } => metrics.dp(dp)
+            .Fill { weight } => {
+                if fill_weight > 0.0 && weight > 0.0 {
+                    flex_space * (weight / fill_weight)
+                } else {
+                    0.0
+                }
+            }
+        }
+
+        let cross_sz: f32 = if cfg.cross_align is .Stretch {
+            cross_avail
+        } else {
+            match item.cross {
+                .Fixed { dp } => metrics.dp(dp)
+                .Wrap { dp } => metrics.dp(dp)
+                .Fill { .. } => cross_avail
+            }
+        }
+
+        let cross_pos: f32 = match cfg.cross_align {
+            .Start => 0.0
+            .Center => (cross_avail - cross_sz) * 0.5
+            .End => cross_avail - cross_sz
+            .Stretch => 0.0
+        }
+
+        if is_row {
+            out.push(UiRect.new(container.x + cursor, container.y + cross_pos, main_sz, cross_sz))
+        } else {
+            out.push(UiRect.new(container.x + cross_pos, container.y + cursor, cross_sz, main_sz))
+        }
+        cursor += main_sz + gap_px + extra_gap
+    }
+}
