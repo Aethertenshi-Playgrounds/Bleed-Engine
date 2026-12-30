@@ -1,0 +1,35 @@
+namespace exten.camera
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "camera basis orthogonality and default forward" {
+    let cam = Camera.default()
+    let f = cam.forward()
+    let r = cam.right()
+    let u = cam.up()
+
+    assert approx_eq(f.z, -1.0, 1e-4)
+    assert approx_eq(r.x, 1.0, 1e-4)
+    assert approx_eq(u.y, 1.0, 1e-4)
+    assert approx_eq(f.dot(r), 0.0, 1e-5)
+    assert approx_eq(f.dot(u), 0.0, 1e-5)
+    assert approx_eq(r.dot(u), 0.0, 1e-5)
+}
+
+test "camera look clamps pitch and move shifts position" {
+    let cam = Camera.default()
+    apply_look(mut cam, 0.0, -1000.0, 0.01)
+    assert approx_eq(cam.pitch, 1.55, 1e-5)
+
+    apply_look(mut cam, 0.0, 2000.0, 0.01)
+    assert approx_eq(cam.pitch, -1.55, 1e-5)
+
+    let cam2 = Camera.default()
+    apply_move(mut cam2, 1.0, 0.0, 0.0, 10.0, 0.5)
+    assert approx_eq(cam2.position.z, 1.0, 1e-4)
+
+    let data = cam2.to_camera_data()
+    assert data.view_proj.is_finite()
+}

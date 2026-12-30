@@ -1,0 +1,37 @@
+namespace exten.lod
+
+/// Selects an LOD level index for `distance`, applying a hysteresis band around
+/// `prev_level`'s thresholds to prevent rapid popping during small camera movements.
+/// Returns `.None` when `distance` exceeds the coarsest level's `max_distance`.
+pub fn select_lod(group: LodGroup, distance: f32, prev_level: Option<u8>, hysteresis: f32) -> Option<u8> {
+    if group.count == 0 { return .None }
+    let d = if distance < 0.0 { 0.0 } else { distance }
+    let h = if hysteresis < 0.0 { 0.0 } else { hysteresis }
+
+    if prev_level is .Some(prev) {
+        if prev < group.count {
+            let lo = if prev == 0 {
+                0.0
+            } else {
+                let .Some(prev_coarser) = group.level_at(prev - 1) else { return .None }
+                let raw_lo = prev_coarser.max_distance - h
+                if raw_lo < 0.0 { 0.0 } else { raw_lo }
+            }
+            let .Some(curr) = group.level_at(prev) else { return .None }
+            let hi = curr.max_distance + h
+            if d >= lo && d <= hi {
+                return .Some(prev)
+            }
+        }
+    }
+
+    let i: u8 = 0
+    while i < group.count {
+        let .Some(lvl) = group.level_at(i) else { return .None }
+        if d <= lvl.max_distance {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}

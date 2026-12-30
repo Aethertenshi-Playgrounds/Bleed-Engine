@@ -1,0 +1,35 @@
+namespace exten.lod
+
+priv fn make_group() -> LodGroup {
+    LodGroup.three(
+        LodLevel.new(core.MeshId.new(1), 10.0),
+        LodLevel.new(core.MeshId.new(2), 30.0),
+        LodLevel.new(core.MeshId.new(3), 80.0),
+    )
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_select(g: LodGroup, d: f32, prev: Option<u8>, h: f32) -> Option<u8> {
+    select_lod(g, d, prev, h)
+}
+
+test "lod selection across distance bands and beyond max" {
+    let g = make_group()
+    assert run_zero_alloc_select(g, 0.0, .None, 0.0) == .Some(0)
+    assert run_zero_alloc_select(g, 10.0, .None, 0.0) == .Some(0)
+    assert run_zero_alloc_select(g, 15.0, .None, 0.0) == .Some(1)
+    assert run_zero_alloc_select(g, 50.0, .None, 0.0) == .Some(2)
+    assert run_zero_alloc_select(g, 81.0, .None, 0.0) == .None
+}
+
+test "lod hysteresis prevents popping near threshold" {
+    let g = make_group()
+    // Staying on level 0 slightly past 10.0 inside hysteresis band [0, 12.0].
+    assert select_lod(g, 11.5, .Some(0), 2.0) == .Some(0)
+    // Switching to level 1 once past 12.0.
+    assert select_lod(g, 12.5, .Some(0), 2.0) == .Some(1)
+    // Staying on level 1 slightly below 10.0 inside hysteresis band [8.0, 32.0].
+    assert select_lod(g, 8.5, .Some(1), 2.0) == .Some(1)
+    // Switching back to level 0 once below 8.0.
+    assert select_lod(g, 7.5, .Some(1), 2.0) == .Some(0)
+}

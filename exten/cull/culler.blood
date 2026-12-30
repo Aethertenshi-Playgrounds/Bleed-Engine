@@ -1,0 +1,16 @@
+namespace exten.cull
+
+/// Filters `bounds` against `frustum`, writing visible indices into `out_indices`.
+/// Returns the number of culled items. Allocates nothing if `out_indices` has capacity.
+pub fn cull_aabbs(frustum: Frustum, bounds: [core.Aabb], mut out_indices: Vec<u64>) -> u64 {
+    out_indices.clear()
+    let culled: u64 = 0
+    for i in 0..bounds.len() {
+        if frustum.intersects_aabb(bounds[i]) {
+            out_indices.push(i)
+        } else {
+            culled += 1
+        }
+    }
+    culled
+}

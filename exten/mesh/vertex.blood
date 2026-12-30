@@ -1,0 +1,14 @@
+namespace exten.mesh
+
+/// Tightly packed vertex layout for low-poly flat-shaded rendering.
+@repr(C)
+@derive(Copy)
+pub struct Vertex {
+    pub position: math.Vec3
+    pub normal: math.Vec3
+    pub color: math.Vec4
+}
+
+pub fn Vertex.new(position: math.Vec3, normal: math.Vec3, color: math.Vec4) -> Vertex {
+    Vertex { position, normal, color }
+}

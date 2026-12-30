@@ -1,0 +1,73 @@
+namespace exten.cull
+
+/// Six inward-facing view frustum planes extracted from a view-projection matrix.
+pub struct Frustum {
+    pub left: Plane
+    pub right: Plane
+    pub bottom: Plane
+    pub top: Plane
+    pub near: Plane
+    pub far: Plane
+}
+
+priv fn mat4_row(m: math.Mat4, r: u64) -> math.Vec4 {
+    match r {
+        0 => math.Vec4.new(m.x_axis.x, m.y_axis.x, m.z_axis.x, m.w_axis.x)
+        1 => math.Vec4.new(m.x_axis.y, m.y_axis.y, m.z_axis.y, m.w_axis.y)
+        2 => math.Vec4.new(m.x_axis.z, m.y_axis.z, m.z_axis.z, m.w_axis.z)
+        _ => math.Vec4.new(m.x_axis.w, m.y_axis.w, m.z_axis.w, m.w_axis.w)
+    }
+}
+
+/// Extracts frustum planes for zero-to-one clip Z (`math.Mat4.perspective_rh_zo`).
+pub fn Frustum.from_view_proj(vp: math.Mat4) -> Frustum {
+    let r0 = mat4_row(vp, 0)
+    let r1 = mat4_row(vp, 1)
+    let r2 = mat4_row(vp, 2)
+    let r3 = mat4_row(vp, 3)
+
+    Frustum {
+        left: Plane.from_vec4(r3.add(r0)),
+        right: Plane.from_vec4(r3.sub(r0)),
+        bottom: Plane.from_vec4(r3.add(r1)),
+        top: Plane.from_vec4(r3.sub(r1)),
+        near: Plane.from_vec4(r2),
+        far: Plane.from_vec4(r3.sub(r2)),
+    }
+}
+
+priv fn aabb_inside_plane(plane: Plane, b: core.Aabb) -> bool {
+    let px = if plane.normal.x >= 0.0 { b.max.x } else { b.min.x }
+    let py = if plane.normal.y >= 0.0 { b.max.y } else { b.min.y }
+    let pz = if plane.normal.z >= 0.0 { b.max.z } else { b.min.z }
+    plane.signed_distance(math.Vec3.new(px, py, pz)) >= 0.0
+}
+
+pub fn Frustum.contains_point(f: Frustum, p: math.Vec3) -> bool {
+    f.left.signed_distance(p) >= 0.0
+        && f.right.signed_distance(p) >= 0.0
+        && f.bottom.signed_distance(p) >= 0.0
+        && f.top.signed_distance(p) >= 0.0
+        && f.near.signed_distance(p) >= 0.0
+        && f.far.signed_distance(p) >= 0.0
+}
+
+pub fn Frustum.intersects_sphere(f: Frustum, s: core.BoundingSphere) -> bool {
+    let neg_r = -s.radius
+    f.left.signed_distance(s.center) >= neg_r
+        && f.right.signed_distance(s.center) >= neg_r
+        && f.bottom.signed_distance(s.center) >= neg_r
+        && f.top.signed_distance(s.center) >= neg_r
+        && f.near.signed_distance(s.center) >= neg_r
+        && f.far.signed_distance(s.center) >= neg_r
+}
+
+/// Fast p-vertex AABB vs. frustum intersection test (zero heap allocations).
+pub fn Frustum.intersects_aabb(f: Frustum, b: core.Aabb) -> bool {
+    aabb_inside_plane(f.left, b)
+        && aabb_inside_plane(f.right, b)
+        && aabb_inside_plane(f.bottom, b)
+        && aabb_inside_plane(f.top, b)
+        && aabb_inside_plane(f.near, b)
+        && aabb_inside_plane(f.far, b)
+}

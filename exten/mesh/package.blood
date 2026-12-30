@@ -1,0 +1,8 @@
+Package {
+    name: "exten.mesh"
+    caps: []
+    deps: [
+        Dep { name: "core" },
+        Dep { name: "math", source: .Blood },
+    ]
+}

@@ -1,0 +1,68 @@
+namespace core
+
+/// Axis-aligned bounding box in world or local space.
+@derive(Copy, Eq)
+pub struct Aabb {
+    pub min: math.Vec3
+    pub max: math.Vec3
+}
+
+/// Bounding sphere defined by a center point and radius.
+@derive(Copy, Eq)
+pub struct BoundingSphere {
+    pub center: math.Vec3
+    pub radius: f32
+}
+
+pub fn Aabb.new(min: math.Vec3, max: math.Vec3) -> Aabb {
+    Aabb { min, max }
+}
+
+/// Returns an inverted empty box so the first `expand_point` initializes it cleanly.
+pub fn Aabb.empty() -> Aabb {
+    Aabb {
+        min: math.Vec3.splat(std.f32.INFINITY),
+        max: math.Vec3.splat(-std.f32.INFINITY),
+    }
+}
+
+pub fn Aabb.expand_point(b: Aabb, p: math.Vec3) -> Aabb {
+    Aabb {
+        min: b.min.min(p),
+        max: b.max.max(p),
+    }
+}
+
+pub fn Aabb.center(b: Aabb) -> math.Vec3 {
+    b.min.add(b.max).scale(0.5)
+}
+
+/// Half-extents of the bounding box along each axis.
+pub fn Aabb.extents(b: Aabb) -> math.Vec3 {
+    b.max.sub(b.min).scale(0.5)
+}
+
+pub fn Aabb.bounding_sphere(b: Aabb) -> BoundingSphere {
+    let c = b.center()
+    let e = b.extents()
+    BoundingSphere { center: c, radius: e.length() }
+}
+
+/// Transforms an AABB by a 4x4 matrix using the Arvo fast axis-aligned bounds method.
+pub fn Aabb.transform_by(b: Aabb, m: math.Mat4) -> Aabb {
+    let c = b.center()
+    let e = b.extents()
+    let world_c = m.transform_point3(c)
+    let ax = math.Vec3.new(m.x_axis.x, m.x_axis.y, m.x_axis.z).abs().scale(e.x)
+    let ay = math.Vec3.new(m.y_axis.x, m.y_axis.y, m.y_axis.z).abs().scale(e.y)
+    let az = math.Vec3.new(m.z_axis.x, m.z_axis.y, m.z_axis.z).abs().scale(e.z)
+    let world_e = ax.add(ay).add(az)
+    Aabb {
+        min: world_c.sub(world_e),
+        max: world_c.add(world_e),
+    }
+}
+
+pub fn BoundingSphere.new(center: math.Vec3, radius: f32) -> BoundingSphere {
+    BoundingSphere { center, radius }
+}

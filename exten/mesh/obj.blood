@@ -1,0 +1,79 @@
+namespace exten.mesh
+
+priv fn parse_obj_index(token: str, vertex_count: u64) -> u64 fails { std.Malformed } {
+    let head = try {
+        let pos = token.find("/")?
+        token[0..pos]
+    } catch {
+        NotFound => token
+    }
+    let idx = std.num.parse_i64(head.trim()) catch {
+        Malformed => { fail std.Malformed { at: 0 } }
+        std.Overflow => { fail std.Malformed { at: 0 } }
+    }
+    if idx > 0 {
+        let zero_based = (idx - 1).to_u64()
+        if zero_based >= vertex_count { fail std.Malformed { at: 0 } }
+        zero_based
+    } else if idx < 0 {
+        let resolved = vertex_count.to_i64() + idx
+        if resolved < 0 || resolved.to_u64() >= vertex_count { fail std.Malformed { at: 0 } }
+        resolved.to_u64()
+    } else {
+        fail std.Malformed { at: 0 }
+    }
+}
+
+priv fn split_ws(line: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for raw in line.split(" ") {
+        let t = raw.trim()
+        if !t.is_empty() {
+            parts.push(t)
+        }
+    }
+    move parts
+}
+
+/// Parses a subset of Wavefront `.obj` (`v` positions and `f` triangle/quad faces)
+/// into a flat-shaded `MeshData`. Supports `v`, `v/vt`, `v//vn`, and `v/vt/vn` indices.
+pub fn parse_obj(src: str, color: math.Vec4) -> MeshData fails { std.Malformed } {
+    let positions: Vec<math.Vec3> = []
+    let mesh = MeshData.new()
+
+    for raw_line in src.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let tokens = split_ws(line)
+        if tokens.len() == 0 {
+            continue
+        }
+        let tag = tokens[0]
+        if tag == "v" {
+            if tokens.len() < 4 { fail std.Malformed { at: 0 } }
+            let x = std.num.parse_f64(tokens[1]) catch { Malformed => { fail std.Malformed { at: 0 } } }
+            let y = std.num.parse_f64(tokens[2]) catch { Malformed => { fail std.Malformed { at: 0 } } }
+            let z = std.num.parse_f64(tokens[3]) catch { Malformed => { fail std.Malformed { at: 0 } } }
+            positions.push(math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32()))
+        } else if tag == "f" {
+            if tokens.len() < 4 { fail std.Malformed { at: 0 } }
+            let face_verts: Vec<u64> = []
+            for i in 1..tokens.len() {
+                let idx = parse_obj_index(tokens[i], positions.len())?
+                face_verts.push(idx)
+            }
+            // Fan-triangulate triangles, quads, and convex n-gons.
+            let v0 = positions[face_verts[0]]
+            for i in 1..(face_verts.len() - 1) {
+                let v1 = positions[face_verts[i]]
+                let v2 = positions[face_verts[i + 1]]
+                mesh.push_tri(v0, v1, v2, color)
+            }
+        }
+    }
+
+    mesh.recompute_bounds()
+    move mesh
+}

@@ -1,0 +1,41 @@
+namespace core
+
+/// Stable handle identifying an entity in the world.
+@derive(Copy, Eq)
+pub struct EntityId {
+    pub raw: u64
+}
+
+pub fn EntityId.new(raw: u64) -> EntityId {
+    EntityId { raw }
+}
+
+/// Stable handle identifying a registered mesh asset.
+@derive(Copy, Eq)
+pub struct MeshId {
+    pub raw: u64
+}
+
+pub fn MeshId.new(raw: u64) -> MeshId {
+    MeshId { raw }
+}
+
+/// Stable handle identifying a material asset.
+@derive(Copy, Eq)
+pub struct MaterialId {
+    pub raw: u64
+}
+
+pub fn MaterialId.new(raw: u64) -> MaterialId {
+    MaterialId { raw }
+}
+
+/// Stable handle identifying an LOD group definition.
+@derive(Copy, Eq)
+pub struct LodGroupId {
+    pub raw: u64
+}
+
+pub fn LodGroupId.new(raw: u64) -> LodGroupId {
+    LodGroupId { raw }
+}

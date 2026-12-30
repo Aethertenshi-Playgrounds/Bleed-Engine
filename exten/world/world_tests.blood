@@ -1,0 +1,70 @@
+namespace exten.world
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "world spawn despawn and stale id rejection" {
+    let w = World.with_capacity(8)
+    let entry_a = WorldEntry {
+        transform: Transform.from_position(math.Vec3.new(1.0, 2.0, 3.0)),
+        local_bounds: core.Aabb.new(math.Vec3.splat(-0.5), math.Vec3.splat(0.5)),
+        mesh: .Some(core.MeshId.new(10)),
+        lod_group: .None,
+        color: math.Vec4.ONE,
+        visible: true,
+    }
+    let id_a = w.spawn(entry_a)
+    assert w.len() == 1
+    assert w.get_view(id_a).is_some()
+
+    let updated = w.set_transform(id_a, Transform.from_position(math.Vec3.new(4.0, 5.0, 6.0)))
+    assert updated
+
+    let .Some(view_a) = w.get_view(id_a) else { assert false; return }
+    assert approx_eq(view_a.transform.position.x, 4.0, 1e-5)
+
+    let removed = w.despawn(id_a)
+    assert removed.is_some()
+    assert w.len() == 0
+    assert w.get_view(id_a).is_none()
+
+    // Reusing the slot must not match the stale EntityId.
+    let entry_b = WorldEntry {
+        transform: Transform.IDENTITY,
+        local_bounds: core.Aabb.new(math.Vec3.splat(-1.0), math.Vec3.splat(1.0)),
+        mesh: .Some(core.MeshId.new(20)),
+        lod_group: .None,
+        color: math.Vec4.ONE,
+        visible: true,
+    }
+    let id_b = w.spawn(entry_b)
+    assert id_a != id_b
+    assert w.get_view(id_a).is_none()
+    assert w.get_view(id_b).is_some()
+}
+
+test "transform to_mat4 and world_bounds" {
+    let t = Transform {
+        position: math.Vec3.new(5.0, 0.0, -3.0),
+        rotation: math.Quat.IDENTITY,
+        scale: math.Vec3.splat(2.0),
+    }
+    let m = t.to_mat4()
+    let p = m.transform_point3(math.Vec3.new(1.0, 1.0, 1.0))
+    assert approx_eq(p.x, 7.0, 1e-5)
+    assert approx_eq(p.y, 2.0, 1e-5)
+    assert approx_eq(p.z, -1.0, 1e-5)
+
+    let e = WorldEntry {
+        transform: t,
+        local_bounds: core.Aabb.new(math.Vec3.splat(-1.0), math.Vec3.splat(1.0)),
+        mesh: .None,
+        lod_group: .None,
+        color: math.Vec4.ONE,
+        visible: true,
+    }
+    let wb = world_bounds(e)
+    assert approx_eq(wb.min.x, 3.0, 1e-5)
+    assert approx_eq(wb.max.x, 7.0, 1e-5)
+}

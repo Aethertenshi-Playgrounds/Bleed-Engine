@@ -1,0 +1,60 @@
+namespace exten.world
+
+/// Per-entity data stored densely inside `World`.
+pub struct WorldEntry {
+    pub transform: Transform
+    pub local_bounds: core.Aabb
+    pub mesh: Option<core.MeshId>
+    pub lod_group: Option<core.LodGroupId>
+    pub color: math.Vec4
+    pub visible: bool
+}
+
+/// Generational, contiguous entity storage backed by `std.SlotMap`.
+pub struct World {
+    priv entries: std.SlotMap<WorldEntry>
+}
+
+pub fn World.new() -> World {
+    World { entries: std.SlotMap.new<WorldEntry>() }
+}
+
+pub fn World.with_capacity(cap: u64) -> World {
+    World { entries: std.SlotMap.with_capacity<WorldEntry>(cap) }
+}
+
+pub fn World.spawn(mut w: World, move entry: WorldEntry) -> core.EntityId {
+    let key = w.entries.insert(move entry)
+    core.EntityId.new(key.raw())
+}
+
+pub fn World.despawn(mut w: World, id: core.EntityId) -> Option<WorldEntry> {
+    let .Some(key) = std.SlotMap.Key.from_raw<WorldEntry>(id.raw) else { return .None }
+    w.entries.remove(key)
+}
+
+pub fn World.get_view(w: World, id: core.EntityId) -> Option<view WorldEntry> {
+    let .Some(key) = std.SlotMap.Key.from_raw<WorldEntry>(id.raw) else { return .None }
+    w.entries.get_view(key)
+}
+
+pub fn World.set_transform(mut w: World, id: core.EntityId, t: Transform) -> bool {
+    let .Some(key) = std.SlotMap.Key.from_raw<WorldEntry>(id.raw) else { return false }
+    let res = try w.entries.update(key) { mut e =>
+        e.transform = t
+    }
+    res.is_ok()
+}
+
+pub fn World.len(w: World) -> u64 {
+    w.entries.len()
+}
+
+pub fn World.values_view(w: World) -> [WorldEntry] {
+    w.entries.values_view()
+}
+
+/// Computes an entity's axis-aligned bounding box transformed into world space.
+pub fn world_bounds(entry: WorldEntry) -> core.Aabb {
+    entry.local_bounds.transform_by(entry.transform.to_mat4())
+}

@@ -1,0 +1,76 @@
+namespace exten.lod
+
+/// Single LOD mesh paired with its maximum draw distance.
+@derive(Copy)
+pub struct LodLevel {
+    pub mesh: core.MeshId
+    pub max_distance: f32
+}
+
+/// Inline, zero-allocation LOD chain holding up to 4 levels sorted nearest-to-farthest.
+pub struct LodGroup {
+    pub count: u8
+    pub level0: LodLevel
+    pub level1: LodLevel
+    pub level2: LodLevel
+    pub level3: LodLevel
+}
+
+pub fn LodLevel.new(mesh: core.MeshId, max_distance: f32) -> LodLevel {
+    LodLevel { mesh, max_distance }
+}
+
+priv fn empty_level() -> LodLevel {
+    LodLevel { mesh: core.MeshId.new(0), max_distance: 0.0 }
+}
+
+pub fn LodGroup.one(l0: LodLevel) -> LodGroup {
+    LodGroup {
+        count: 1,
+        level0: l0,
+        level1: empty_level(),
+        level2: empty_level(),
+        level3: empty_level(),
+    }
+}
+
+pub fn LodGroup.two(l0: LodLevel, l1: LodLevel) -> LodGroup {
+    LodGroup {
+        count: 2,
+        level0: l0,
+        level1: l1,
+        level2: empty_level(),
+        level3: empty_level(),
+    }
+}
+
+pub fn LodGroup.three(l0: LodLevel, l1: LodLevel, l2: LodLevel) -> LodGroup {
+    LodGroup {
+        count: 3,
+        level0: l0,
+        level1: l1,
+        level2: l2,
+        level3: empty_level(),
+    }
+}
+
+pub fn LodGroup.four(l0: LodLevel, l1: LodLevel, l2: LodLevel, l3: LodLevel) -> LodGroup {
+    LodGroup {
+        count: 4,
+        level0: l0,
+        level1: l1,
+        level2: l2,
+        level3: l3,
+    }
+}
+
+pub fn LodGroup.level_at(g: LodGroup, index: u8) -> Option<LodLevel> {
+    if index >= g.count { return .None }
+    match index {
+        0 => .Some(g.level0)
+        1 => .Some(g.level1)
+        2 => .Some(g.level2)
+        3 => .Some(g.level3)
+        _ => .None
+    }
+}

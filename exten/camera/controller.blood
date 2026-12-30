@@ -1,0 +1,25 @@
+namespace exten.camera
+
+priv const MAX_PITCH: f32 = 1.55
+
+/// Applies mouse-look deltas in radians, clamping pitch just short of the poles.
+pub fn apply_look(mut cam: Camera, dx: f32, dy: f32, sensitivity: f32) {
+    cam.yaw += dx * sensitivity
+    let next_pitch = cam.pitch - dy * sensitivity
+    if next_pitch > MAX_PITCH {
+        cam.pitch = MAX_PITCH
+    } else if next_pitch < -MAX_PITCH {
+        cam.pitch = -MAX_PITCH
+    } else {
+        cam.pitch = next_pitch
+    }
+}
+
+/// Moves the camera in its local forward/right axes and world up axis.
+pub fn apply_move(mut cam: Camera, forward_in: f32, right_in: f32, up_in: f32, speed: f32, dt: f32) {
+    let dist = speed * dt
+    let delta = cam.forward().scale(forward_in * dist)
+        .add(cam.right().scale(right_in * dist))
+        .add(math.Vec3.Y.scale(up_in * dist))
+    cam.position = cam.position.add(delta)
+}

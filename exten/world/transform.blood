@@ -1,0 +1,27 @@
+namespace exten.world
+
+/// Position, rotation, and scale of an entity in local/world space.
+@derive(Copy)
+pub struct Transform {
+    pub position: math.Vec3
+    pub rotation: math.Quat
+    pub scale: math.Vec3
+}
+
+pub const Transform.IDENTITY: Transform = Transform {
+    position: math.Vec3.ZERO,
+    rotation: math.Quat.IDENTITY,
+    scale: math.Vec3.ONE,
+}
+
+pub fn Transform.from_position(position: math.Vec3) -> Transform {
+    Transform {
+        position,
+        rotation: math.Quat.IDENTITY,
+        scale: math.Vec3.ONE,
+    }
+}
+
+pub fn Transform.to_mat4(t: Transform) -> math.Mat4 {
+    math.Mat4.from_scale_rotation_translation(t.scale, t.rotation, t.position)
+}

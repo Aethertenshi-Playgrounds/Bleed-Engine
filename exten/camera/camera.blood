@@ -1,0 +1,64 @@
+namespace exten.camera
+
+/// Right-handed perspective camera using zero-to-one clip Z (matches Metal & WebGPU).
+@derive(Copy)
+pub struct Camera {
+    pub position: math.Vec3
+    pub yaw: f32
+    pub pitch: f32
+    pub fov_y_rad: f32
+    pub aspect: f32
+    pub near: f32
+    pub far: f32
+}
+
+/// Default camera placed at `(0, 2, 6)` looking down `-Z`.
+pub fn Camera.default() -> Camera {
+    Camera {
+        position: math.Vec3.new(0.0, 2.0, 6.0),
+        yaw: -1.5707964,
+        pitch: 0.0,
+        fov_y_rad: 1.0471976,
+        aspect: 16.0 / 9.0,
+        near: 0.1,
+        far: 500.0,
+    }
+}
+
+pub fn Camera.forward(cam: Camera) -> math.Vec3 {
+    let cp = std.f32.cos(cam.pitch)
+    math.Vec3.new(
+        std.f32.cos(cam.yaw) * cp,
+        std.f32.sin(cam.pitch),
+        std.f32.sin(cam.yaw) * cp,
+    ).normalize_or_zero()
+}
+
+pub fn Camera.right(cam: Camera) -> math.Vec3 {
+    cam.forward().cross(math.Vec3.Y).normalize_or_zero()
+}
+
+pub fn Camera.up(cam: Camera) -> math.Vec3 {
+    cam.right().cross(cam.forward()).normalize_or_zero()
+}
+
+pub fn Camera.view_matrix(cam: Camera) -> math.Mat4 {
+    math.Mat4.look_to_rh(cam.position, cam.forward(), math.Vec3.Y)
+}
+
+pub fn Camera.proj_matrix(cam: Camera) -> math.Mat4 {
+    math.Mat4.perspective_rh_zo(cam.fov_y_rad, cam.aspect, cam.near, cam.far)
+}
+
+pub fn Camera.to_camera_data(cam: Camera) -> core.CameraData {
+    let view = cam.view_matrix()
+    let proj = cam.proj_matrix()
+    core.CameraData {
+        position: cam.position,
+        view,
+        proj,
+        view_proj: proj.mul(view),
+        near: cam.near,
+        far: cam.far,
+    }
+}

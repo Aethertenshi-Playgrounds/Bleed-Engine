@@ -1,0 +1,53 @@
+namespace exten.cull
+
+priv fn make_test_frustum() -> Frustum {
+    let view = math.Mat4.look_to_rh(math.Vec3.ZERO, math.Vec3.NEG_Z, math.Vec3.Y)
+    let proj = math.Mat4.perspective_rh_zo(1.0471976, 1.0, 1.0, 100.0)
+    Frustum.from_view_proj(proj.mul(view))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_cull(f: Frustum, bounds: [core.Aabb], mut out_indices: Vec<u64>) -> u64 {
+    cull_aabbs(f, bounds, mut out_indices)
+}
+
+test "frustum contains point inside and rejects outside all 6 planes" {
+    let f = make_test_frustum()
+    assert f.contains_point(math.Vec3.new(0.0, 0.0, -10.0))
+    assert !f.contains_point(math.Vec3.new(0.0, 0.0, -0.5))
+    assert !f.contains_point(math.Vec3.new(0.0, 0.0, -120.0))
+    assert !f.contains_point(math.Vec3.new(-20.0, 0.0, -10.0))
+    assert !f.contains_point(math.Vec3.new(20.0, 0.0, -10.0))
+    assert !f.contains_point(math.Vec3.new(0.0, -20.0, -10.0))
+    assert !f.contains_point(math.Vec3.new(0.0, 20.0, -10.0))
+}
+
+test "frustum sphere and aabb straddling and outside" {
+    let f = make_test_frustum()
+    let inside = core.Aabb.new(math.Vec3.new(-1.0, -1.0, -11.0), math.Vec3.new(1.0, 1.0, -9.0))
+    let straddle = core.Aabb.new(math.Vec3.new(-1.0, -1.0, -2.0), math.Vec3.new(1.0, 1.0, 2.0))
+    let behind = core.Aabb.new(math.Vec3.new(-1.0, -1.0, 5.0), math.Vec3.new(1.0, 1.0, 10.0))
+
+    assert f.intersects_aabb(inside)
+    assert f.intersects_aabb(straddle)
+    assert !f.intersects_aabb(behind)
+
+    assert f.intersects_sphere(core.BoundingSphere.new(math.Vec3.new(0.0, 0.0, -10.0), 1.0))
+    assert f.intersects_sphere(core.BoundingSphere.new(math.Vec3.new(0.0, 0.0, -0.5), 1.0))
+    assert !f.intersects_sphere(core.BoundingSphere.new(math.Vec3.new(0.0, 0.0, 5.0), 1.0))
+}
+
+test "cull_aabbs batch filtering with zero heap allocs" {
+    let f = make_test_frustum()
+    let boxes: Vec<core.Aabb> = [
+        core.Aabb.new(math.Vec3.new(-1.0, -1.0, -11.0), math.Vec3.new(1.0, 1.0, -9.0)),
+        core.Aabb.new(math.Vec3.new(-1.0, -1.0, 10.0), math.Vec3.new(1.0, 1.0, 12.0)),
+        core.Aabb.new(math.Vec3.new(-1.0, -1.0, -51.0), math.Vec3.new(1.0, 1.0, -49.0)),
+    ]
+    let out: Vec<u64> = Vec.with_capacity(4)
+    let culled = run_zero_alloc_cull(f, boxes.view_of(), mut out)
+    assert culled == 1
+    assert out.len() == 2
+    assert out[0] == 0
+    assert out[1] == 2
+}

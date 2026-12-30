@@ -1,0 +1,22 @@
+namespace core
+
+/// Hardware-agnostic renderer contract implemented by backend extens (e.g. `exten.gpu_metal`).
+pub service Renderer {
+    fn begin_frame(cam: CameraData)
+    fn submit(draw: DrawCall)
+    fn end_frame()
+}
+
+/// No-op renderer layer for headless tests and tools.
+pub layer Renderer.Null: Renderer {
+    fn begin_frame(_cam: CameraData) {}
+    fn submit(_draw: DrawCall) {}
+    fn end_frame() {}
+}
+
+/// Hardware-agnostic window contract implemented by platform extens.
+pub service Window {
+    fn width() -> u32
+    fn height() -> u32
+    fn should_close() -> bool
+}

@@ -1,0 +1,52 @@
+namespace core
+
+/// Per-frame camera matrices and clip planes shared across extens and render backends.
+pub struct CameraData {
+    pub position: math.Vec3
+    pub view: math.Mat4
+    pub proj: math.Mat4
+    pub view_proj: math.Mat4
+    pub near: f32
+    pub far: f32
+}
+
+/// A single submitted low-poly draw item.
+pub struct DrawCall {
+    pub mesh: MeshId
+    pub model: math.Mat4
+    pub color: math.Vec4
+    pub lod_level: u8
+}
+
+/// Per-frame visibility and culling counters.
+@derive(Copy)
+pub struct FrameStats {
+    pub total_entities: u64
+    pub visible_entities: u64
+    pub culled_entities: u64
+}
+
+/// Reusable per-frame list of draw calls.
+pub struct RenderList {
+    pub draws: Vec<DrawCall>
+}
+
+pub fn RenderList.new() -> RenderList {
+    RenderList { draws: [] }
+}
+
+pub fn RenderList.with_capacity(n: u64) -> RenderList {
+    RenderList { draws: Vec.with_capacity(n) }
+}
+
+pub fn RenderList.clear(mut r: RenderList) {
+    r.draws.clear()
+}
+
+pub fn RenderList.push(mut r: RenderList, move d: DrawCall) {
+    r.draws.push(move d)
+}
+
+pub fn RenderList.len(r: RenderList) -> u64 {
+    r.draws.len()
+}

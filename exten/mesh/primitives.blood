@@ -1,0 +1,90 @@
+namespace exten.mesh
+
+/// Generates a flat-shaded axis-aligned cube centered at the origin.
+pub fn cube(size: f32, color: math.Vec4) -> MeshData {
+    let h = size * 0.5
+    let m = MeshData.new()
+
+    let p000 = math.Vec3.new(-h, -h, -h)
+    let p100 = math.Vec3.new(h, -h, -h)
+    let p110 = math.Vec3.new(h, h, -h)
+    let p010 = math.Vec3.new(-h, h, -h)
+    let p001 = math.Vec3.new(-h, -h, h)
+    let p101 = math.Vec3.new(h, -h, h)
+    let p111 = math.Vec3.new(h, h, h)
+    let p011 = math.Vec3.new(-h, h, h)
+
+    // Front (+Z), Back (-Z), Right (+X), Left (-X), Top (+Y), Bottom (-Y)
+    m.push_quad(p001, p101, p111, p011, color)
+    m.push_quad(p100, p000, p010, p110, color)
+    m.push_quad(p101, p100, p110, p111, color)
+    m.push_quad(p000, p001, p011, p010, color)
+    m.push_quad(p011, p111, p110, p010, color)
+    m.push_quad(p000, p100, p101, p001, color)
+
+    m.recompute_bounds()
+    move m
+}
+
+/// Generates a flat-shaded horizontal plane on Y = 0 centered at the origin.
+pub fn plane(width: f32, depth: f32, color: math.Vec4) -> MeshData {
+    let hw = width * 0.5
+    let hd = depth * 0.5
+    let m = MeshData.new()
+    m.push_quad(
+        math.Vec3.new(-hw, 0.0, hd),
+        math.Vec3.new(hw, 0.0, hd),
+        math.Vec3.new(hw, 0.0, -hd),
+        math.Vec3.new(-hw, 0.0, -hd),
+        color,
+    )
+    m.recompute_bounds()
+    move m
+}
+
+/// Generates a flat-shaded square pyramid with its base on Y = 0 and apex at Y = height.
+pub fn pyramid(base: f32, height: f32, color: math.Vec4) -> MeshData {
+    let h = base * 0.5
+    let m = MeshData.new()
+    let fl = math.Vec3.new(-h, 0.0, h)
+    let fr = math.Vec3.new(h, 0.0, h)
+    let br = math.Vec3.new(h, 0.0, -h)
+    let bl = math.Vec3.new(-h, 0.0, -h)
+    let apex = math.Vec3.new(0.0, height, 0.0)
+
+    // Sides
+    m.push_tri(fl, fr, apex, color)
+    m.push_tri(fr, br, apex, color)
+    m.push_tri(br, bl, apex, color)
+    m.push_tri(bl, fl, apex, color)
+    // Base (-Y)
+    m.push_quad(bl, br, fr, fl, color)
+
+    m.recompute_bounds()
+    move m
+}
+
+/// Generates a flat-shaded octahedron centered at the origin.
+pub fn octahedron(radius: f32, color: math.Vec4) -> MeshData {
+    let m = MeshData.new()
+    let px = math.Vec3.new(radius, 0.0, 0.0)
+    let nx = math.Vec3.new(-radius, 0.0, 0.0)
+    let py = math.Vec3.new(0.0, radius, 0.0)
+    let ny = math.Vec3.new(0.0, -radius, 0.0)
+    let pz = math.Vec3.new(0.0, 0.0, radius)
+    let nz = math.Vec3.new(0.0, 0.0, -radius)
+
+    // Upper hemisphere
+    m.push_tri(pz, px, py, color)
+    m.push_tri(px, nz, py, color)
+    m.push_tri(nz, nx, py, color)
+    m.push_tri(nx, pz, py, color)
+    // Lower hemisphere
+    m.push_tri(px, pz, ny, color)
+    m.push_tri(nz, px, ny, color)
+    m.push_tri(nx, nz, ny, color)
+    m.push_tri(pz, nx, ny, color)
+
+    m.recompute_bounds()
+    move m
+}

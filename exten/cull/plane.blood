@@ -1,0 +1,24 @@
+namespace exten.cull
+
+/// Normalized half-space plane: points inside satisfy `normal.dot(p) + d >= 0`.
+@derive(Copy)
+pub struct Plane {
+    pub normal: math.Vec3
+    pub d: f32
+}
+
+/// Builds a normalized plane from a raw plane equation `(a, b, c, d)`.
+pub fn Plane.from_vec4(v: math.Vec4) -> Plane {
+    let n = math.Vec3.new(v.x, v.y, v.z)
+    let len = n.length()
+    if len > 0.0 {
+        let inv = 1.0 / len
+        Plane { normal: n.scale(inv), d: v.w * inv }
+    } else {
+        Plane { normal: math.Vec3.ZERO, d: 0.0 }
+    }
+}
+
+pub fn Plane.signed_distance(plane: Plane, p: math.Vec3) -> f32 {
+    plane.normal.dot(p) + plane.d
+}
