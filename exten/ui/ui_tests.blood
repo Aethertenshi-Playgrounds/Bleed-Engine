@@ -42,3 +42,39 @@ test "draw_list clear and push_rect allocate zero heap memory" {
     run_zero_alloc_ui(mut dl, UiRect.new(0.0, 0.0, 10.0, 10.0))
     assert dl.len() == 1
 }
+
+test "ui layer skips rebuild when clean and hit_test_button checks clicks" {
+    let layer = UiLayer.new(0, 16)
+    assert layer.needs_upload()
+    assert layer.rebuild_count == 0
+
+    layer.begin_rebuild()
+    layer.draw_list.push_rect(UiRect.new(0.0, 0.0, 20.0, 20.0), 1.0, 1.0, 1.0, 1.0)
+    layer.finish_rebuild()
+    assert !layer.needs_upload()
+    assert layer.rebuild_count == 1
+
+    // Unchanged frame skips rebuild completely.
+    if layer.needs_upload() {
+        layer.begin_rebuild()
+        layer.finish_rebuild()
+    }
+    assert layer.rebuild_count == 1
+
+    layer.mark_dirty()
+    assert layer.needs_upload()
+
+    let btn = UiRect.new(10.0, 10.0, 100.0, 40.0)
+    assert hit_test_button(btn, UiPointer { x: 50.0, y: 20.0, down: true, just_clicked: true })
+    assert !hit_test_button(btn, UiPointer { x: 50.0, y: 20.0, down: true, just_clicked: false })
+    assert !hit_test_button(btn, UiPointer { x: 200.0, y: 20.0, down: true, just_clicked: true })
+}
+
+test "draw_stroke emits stroke quad with radius and width" {
+    let dl = UiDrawList.with_capacity(4)
+    draw_stroke(mut dl, UiRect.new(10.0, 20.0, 120.0, 40.0), 8.0, 2.0, 1.0, 0.5, 0.25, 0.9)
+    assert dl.len() == 1
+    assert dl.quads[0].kind == core.UI_QUAD_STROKE
+    assert dl.quads[0].u0 == 8.0
+    assert dl.quads[0].v0 == 2.0
+}

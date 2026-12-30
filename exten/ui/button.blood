@@ -9,7 +9,12 @@ pub struct UiPointer {
     pub just_clicked: bool
 }
 
-/// Draws a clickable button with hover/press feedback and centered SDF/MSDF text.
+/// Pure hit-test for 0-frame-lag UI: update state *before* painting in the same frame.
+pub fn hit_test_button(rect: UiRect, ptr: UiPointer) -> bool {
+    rect.contains(ptr.x, ptr.y) && ptr.just_clicked
+}
+
+/// Draws a clickable rounded button with hover/press feedback and centered text.
 /// Returns `true` on the frame the button is clicked.
 pub fn draw_button(
     mut dl: UiDrawList,
@@ -23,16 +28,15 @@ pub fn draw_button(
     let pressed = hovered && ptr.down
 
     if pressed {
-        dl.push_rect(rect, 0.22, 0.44, 0.72, 0.96)
+        dl.push_quad(core.UiQuad.rounded(rect.x, rect.y, rect.w, rect.h, 6.0, 0.22, 0.44, 0.72, 0.96))
+        draw_stroke(mut dl, rect, 6.0, 1.5, 0.56, 0.78, 1.0, 0.95)
     } else if hovered {
-        dl.push_rect(rect, 0.24, 0.34, 0.50, 0.94)
+        dl.push_quad(core.UiQuad.rounded(rect.x, rect.y, rect.w, rect.h, 6.0, 0.24, 0.34, 0.50, 0.94))
+        draw_stroke(mut dl, rect, 6.0, 1.5, 0.52, 0.68, 0.90, 0.90)
     } else {
-        dl.push_rect(rect, 0.16, 0.20, 0.28, 0.90)
+        dl.push_quad(core.UiQuad.rounded(rect.x, rect.y, rect.w, rect.h, 6.0, 0.16, 0.20, 0.28, 0.90))
+        draw_stroke(mut dl, rect, 6.0, 1.5, 0.36, 0.44, 0.58, 0.75)
     }
-
-    // Subtle border
-    dl.push_rect(UiRect.new(rect.x, rect.y, rect.w, 1.5), 0.45, 0.56, 0.74, 0.85)
-    dl.push_rect(UiRect.new(rect.x, rect.y + rect.h - 1.5, rect.w, 1.5), 0.45, 0.56, 0.74, 0.85)
 
     let text_w = exten.font.measure_text(atlas, label, font_size)
     let tx = rect.x + (rect.w - text_w) * 0.5

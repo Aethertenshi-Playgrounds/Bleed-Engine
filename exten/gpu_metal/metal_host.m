@@ -139,6 +139,10 @@ static const char *kBleedShaderSource =
     "struct UiVertexOut {\n"
     "    float4 position [[position]];\n"
     "    float2 uv;\n"
+    "    float2 local_px;\n"
+    "    float2 size;\n"
+    "    float radius;\n"
+    "    float stroke_w;\n"
     "    float4 color;\n"
     "    uint kind;\n"
     "};\n"
@@ -164,6 +168,10 @@ static const char *kBleedShaderSource =
     "    UiVertexOut out;\n"
     "    out.position = float4(ndc, 0.0, 1.0);\n"
     "    out.uv = mix(q.uv.xy, q.uv.zw, c);\n"
+    "    out.local_px = c * q.rect.zw;\n"
+    "    out.size = q.rect.zw;\n"
+    "    out.radius = q.uv.x;\n"
+    "    out.stroke_w = q.uv.y;\n"
     "    out.color = q.color;\n"
     "    out.kind = q.kind.x;\n"
     "    return out;\n"
@@ -173,7 +181,31 @@ static const char *kBleedShaderSource =
     "                            texture2d<float> atlas [[texture(0)]],\n"
     "                            sampler samp [[sampler(0)]]) {\n"
     "    if (in.kind == 0u) {\n"
+    "        if (in.radius > 0.5) {\n"
+    "            float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
+    "            float2 p = in.local_px - in.size * 0.5;\n"
+    "            float2 b = in.size * 0.5 - r;\n"
+    "            float2 q = abs(p) - b;\n"
+    "            float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "            float aa = smoothstep(0.5, -0.5, d);\n"
+    "            return float4(in.color.rgb, in.color.a * aa);\n"
+    "        }\n"
     "        return in.color;\n"
+    "    }\n"
+    "    if (in.kind == 4u) {\n"
+    "        float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
+    "        float2 p = in.local_px - in.size * 0.5;\n"
+    "        float2 b = in.size * 0.5 - r;\n"
+    "        float2 q = abs(p) - b;\n"
+    "        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "        float outer_a = smoothstep(0.5, -0.5, d);\n"
+    "        float inner_a = smoothstep(0.5, -0.5, d + in.stroke_w);\n"
+    "        float a = clamp(outer_a - inner_a, 0.0, 1.0);\n"
+    "        return float4(in.color.rgb, in.color.a * a);\n"
+    "    }\n"
+    "    if (in.kind == 3u) {\n"
+    "        float a = atlas.sample(samp, in.uv).a;\n"
+    "        return float4(in.color.rgb, in.color.a * a);\n"
     "    }\n"
     "    float4 s = atlas.sample(samp, in.uv);\n"
     "    float sd = (in.kind == 2u) ? (bleed_median(s.r, s.g, s.b) - 0.5) : (s.r - 0.5);\n"
@@ -191,6 +223,11 @@ static float g_mouse_dy = 0.0f;
 static bool g_left_down = false;
 static bool g_right_down = false;
 static bool g_should_close = false;
+static bool g_resized = false;
+static double g_last_input_ts = 0.0;
+static bool g_input_pending = false;
+static float g_last_cpu_latency_ms = 0.0f;
+static float g_last_gpu_latency_ms = 0.0f;
 
 static int map_macos_keycode(unsigned short code) {
     switch (code) {
@@ -230,10 +267,13 @@ static int map_macos_keycode(unsigned short code) {
     [super setFrameSize:newSize];
     CGFloat scale = self.window ? self.window.backingScaleFactor : 1.0;
     _metalLayer.drawableSize = CGSizeMake(newSize.width * scale, newSize.height * scale);
+    g_resized = true;
 }
 - (void)keyDown:(NSEvent *)event {
     int k = map_macos_keycode(event.keyCode);
     if (k >= 0 && k < 16) g_keys[k] = 1;
+    g_last_input_ts = event.timestamp;
+    g_input_pending = true;
 }
 - (void)keyUp:(NSEvent *)event {
     int k = map_macos_keycode(event.keyCode);
@@ -249,8 +289,18 @@ static int map_macos_keycode(unsigned short code) {
     g_mouse_y = (float)((self.bounds.size.height - p.y) * scale);
 }
 - (void)mouseMoved:(NSEvent *)event { [self updateCursorPos:event]; }
-- (void)mouseDown:(NSEvent *)event { [self updateCursorPos:event]; g_left_down = true; }
-- (void)mouseUp:(NSEvent *)event { [self updateCursorPos:event]; g_left_down = false; }
+- (void)mouseDown:(NSEvent *)event {
+    [self updateCursorPos:event];
+    g_left_down = true;
+    g_last_input_ts = event.timestamp;
+    g_input_pending = true;
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self updateCursorPos:event];
+    g_left_down = false;
+    g_last_input_ts = event.timestamp;
+    g_input_pending = true;
+}
 - (void)rightMouseDown:(NSEvent *)event { [self updateCursorPos:event]; g_right_down = true; }
 - (void)rightMouseUp:(NSEvent *)event { [self updateCursorPos:event]; g_right_down = false; }
 - (void)mouseDragged:(NSEvent *)event {
@@ -282,10 +332,16 @@ static id<MTLDevice> g_device = nil;
 static id<MTLCommandQueue> g_queue = nil;
 static id<MTLRenderPipelineState> g_pipeline = nil;
 static id<MTLDepthStencilState> g_depth_state = nil;
+#define BLEED_MAX_UI_LAYERS 16
+
 static id<MTLRenderPipelineState> g_ui_pipeline = nil;
+static id<MTLRenderPipelineState> g_ui_2d_pipeline = nil;
 static id<MTLDepthStencilState> g_ui_depth_state = nil;
 static id<MTLSamplerState> g_ui_sampler = nil;
 static id<MTLTexture> g_ui_atlas = nil;
+static id<MTLBuffer> g_ui_layer_bufs[BLEED_MAX_UI_LAYERS];
+static NSUInteger g_ui_layer_counts[BLEED_MAX_UI_LAYERS];
+static bool g_in_2d_frame = false;
 static id<MTLTexture> g_depth_tex = nil;
 static NSUInteger g_depth_w = 0;
 static NSUInteger g_depth_h = 0;
@@ -387,6 +443,14 @@ bool bleed_window_init(uint32_t width, uint32_t height, const char *title) {
             return false;
         }
 
+        // Pure 2D pipeline with no depth attachment for zero-overhead 2D apps.
+        upd.depthAttachmentPixelFormat = MTLPixelFormatInvalid;
+        g_ui_2d_pipeline = [g_device newRenderPipelineStateWithDescriptor:upd error:&err];
+        if (!g_ui_2d_pipeline) {
+            NSLog(@"Bleed Metal 2D UI pipeline error: %@", err);
+            return false;
+        }
+
         MTLDepthStencilDescriptor *uidsd = [[MTLDepthStencilDescriptor alloc] init];
         uidsd.depthCompareFunction = MTLCompareFunctionAlways;
         uidsd.depthWriteEnabled = NO;
@@ -472,6 +536,48 @@ void bleed_window_mouse_pos(float *x_out, float *y_out) {
     if (y_out) *y_out = g_mouse_y;
 }
 
+bool bleed_window_wait_poll(double timeout_sec, uint8_t *keys_out, size_t keys_len, float *dx_out, float *dy_out, uint8_t *buttons_out) {
+    @autoreleasepool {
+        NSDate *limit = (timeout_sec < 0.0)
+            ? [NSDate distantFuture]
+            : [NSDate dateWithTimeIntervalSinceNow:timeout_sec];
+        bool got_event = false;
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:limit
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+        if (event) {
+            got_event = true;
+            [NSApp sendEvent:event];
+            while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                               untilDate:nil
+                                                  inMode:NSDefaultRunLoopMode
+                                                 dequeue:YES])) {
+                [NSApp sendEvent:event];
+            }
+            [NSApp updateWindows];
+        }
+        if (keys_out) {
+            size_t n = keys_len < 16 ? keys_len : 16;
+            memcpy(keys_out, g_keys, n);
+        }
+        if (dx_out) *dx_out = g_mouse_dx;
+        if (dy_out) *dy_out = g_mouse_dy;
+        g_mouse_dx = 0.0f;
+        g_mouse_dy = 0.0f;
+        if (buttons_out) {
+            *buttons_out = (uint8_t)((g_left_down ? 1 : 0) | (g_right_down ? 2 : 0));
+        }
+        return got_event || g_should_close || g_resized;
+    }
+}
+
+bool bleed_window_take_resized(void) {
+    bool was = g_resized;
+    g_resized = false;
+    return was;
+}
+
 uint32_t bleed_window_width(void) {
     if (!g_view) return 0;
     return (uint32_t)g_view.metalLayer.drawableSize.width;
@@ -503,8 +609,13 @@ void bleed_window_shutdown(void) {
             g_meshes = nil;
         }
         g_depth_tex = nil;
+        for (int i = 0; i < BLEED_MAX_UI_LAYERS; i++) {
+            g_ui_layer_bufs[i] = nil;
+            g_ui_layer_counts[i] = 0;
+        }
         g_ui_atlas = nil;
         g_ui_sampler = nil;
+        g_ui_2d_pipeline = nil;
         g_ui_pipeline = nil;
         g_ui_depth_state = nil;
         g_pipeline = nil;
@@ -571,6 +682,7 @@ void bleed_metal_begin_frame(const float *view_proj_16, float cam_x, float cam_y
         rpd.depthAttachment.clearDepth = 1.0;
 
         g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+        g_in_2d_frame = false;
         [g_curr_enc setRenderPipelineState:g_pipeline];
         [g_curr_enc setDepthStencilState:g_depth_state];
         [g_curr_enc setCullMode:MTLCullModeBack];
@@ -603,12 +715,104 @@ void bleed_metal_end_frame(void) {
     if (!g_curr_enc || !g_curr_cmd || !g_curr_drawable) return;
     @autoreleasepool {
         [g_curr_enc endEncoding];
+        if (g_input_pending) {
+            double input_ts = g_last_input_ts;
+            g_input_pending = false;
+            g_last_cpu_latency_ms = (float)((CACurrentMediaTime() - input_ts) * 1000.0);
+            [g_curr_cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+                (void)cb;
+                g_last_gpu_latency_ms = (float)((CACurrentMediaTime() - input_ts) * 1000.0);
+            }];
+        }
         [g_curr_cmd presentDrawable:g_curr_drawable];
         [g_curr_cmd commit];
         g_curr_enc = nil;
         g_curr_cmd = nil;
         g_curr_drawable = nil;
+        g_in_2d_frame = false;
     }
+}
+
+void bleed_metal_latency_ms(float *cpu_ms, float *gpu_ms) {
+    if (cpu_ms) *cpu_ms = g_last_cpu_latency_ms;
+    if (gpu_ms) *gpu_ms = g_last_gpu_latency_ms;
+}
+
+void bleed_metal_begin_2d_frame(float r, float g, float b) {
+    if (!g_view || !g_queue || !g_ui_2d_pipeline || !g_ui_atlas) return;
+    @autoreleasepool {
+        CGSize ds = g_view.metalLayer.drawableSize;
+        if (ds.width < 1 || ds.height < 1) return;
+
+        g_curr_drawable = [g_view.metalLayer nextDrawable];
+        if (!g_curr_drawable) return;
+
+        g_curr_cmd = [g_queue commandBuffer];
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = g_curr_drawable.texture;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        rpd.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, 1.0);
+
+        g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+        g_in_2d_frame = true;
+
+        BleedUiUniforms uni;
+        uni.viewport_w = (float)ds.width;
+        uni.viewport_h = (float)ds.height;
+        uni.pad0 = 0.0f;
+        uni.pad1 = 0.0f;
+
+        [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
+        [g_curr_enc setCullMode:MTLCullModeNone];
+        [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+    }
+}
+
+void bleed_metal_upload_ui_layer(uint32_t slot, const BleedUiQuad *quads, size_t count) {
+    if (!g_device || slot >= BLEED_MAX_UI_LAYERS) return;
+    if (!quads || count == 0) {
+        g_ui_layer_bufs[slot] = nil;
+        g_ui_layer_counts[slot] = 0;
+        return;
+    }
+    @autoreleasepool {
+        size_t bytes = count * sizeof(BleedUiQuad);
+        id<MTLBuffer> buf = [g_device newBufferWithBytes:quads
+                                                  length:bytes
+                                                 options:MTLResourceStorageModeShared];
+        if (!buf) return;
+        g_ui_layer_bufs[slot] = buf;
+        g_ui_layer_counts[slot] = (NSUInteger)count;
+    }
+}
+
+void bleed_metal_draw_ui_layer(uint32_t slot) {
+    if (!g_curr_enc || slot >= BLEED_MAX_UI_LAYERS) return;
+    id<MTLBuffer> buf = g_ui_layer_bufs[slot];
+    NSUInteger count = g_ui_layer_counts[slot];
+    if (!buf || count == 0) return;
+    if (!g_in_2d_frame) {
+        CGSize ds = g_view.metalLayer.drawableSize;
+        BleedUiUniforms uni;
+        uni.viewport_w = (float)ds.width;
+        uni.viewport_h = (float)ds.height;
+        uni.pad0 = 0.0f;
+        uni.pad1 = 0.0f;
+        [g_curr_enc setRenderPipelineState:g_ui_pipeline];
+        [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        [g_curr_enc setCullMode:MTLCullModeNone];
+        [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+    }
+    [g_curr_enc setVertexBuffer:buf offset:0 atIndex:0];
+    [g_curr_enc drawPrimitives:MTLPrimitiveTypeTriangle
+                   vertexStart:0
+                   vertexCount:6
+                 instanceCount:count];
 }
 
 void bleed_metal_upload_ui_atlas(uint32_t w, uint32_t h, const uint8_t *rgba, size_t len) {

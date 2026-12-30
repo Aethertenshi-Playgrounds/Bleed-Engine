@@ -41,6 +41,25 @@ pub fn FontAtlas.from_gpu_sdf(
     }
 }
 
+/// Wraps a GPU-resident pixel-hinted alpha glyph atlas uploaded by a platform backend.
+pub fn FontAtlas.from_gpu_alpha(
+    width: u32,
+    height: u32,
+    move glyphs: Vec<GlyphMetrics>,
+    first_char: u8,
+    cell_aspect: f32,
+) -> FontAtlas {
+    FontAtlas {
+        width,
+        height,
+        quad_kind: core.UI_QUAD_ALPHA,
+        pixels: [],
+        glyphs: move glyphs,
+        first_char,
+        cell_aspect,
+    }
+}
+
 /// Wraps a pre-baked MSDF RGBA8 atlas using the exact same contract as the built-in SDF atlas.
 pub fn FontAtlas.from_msdf_rgba(
     width: u32,

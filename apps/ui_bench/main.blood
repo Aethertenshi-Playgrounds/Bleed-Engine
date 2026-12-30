@@ -1,0 +1,280 @@
+namespace ui_bench
+
+priv fn fmt_ms(ms: f32) -> str {
+    if ms <= 0.0 {
+        return "0.0ms"
+    }
+    let whole = ms.to_u64()
+    let frac = ((ms - whole.to_f32()) * 100.0).to_u64()
+    if frac < 10 {
+        "${whole}.0${frac}ms"
+    } else {
+        "${whole}.${frac}ms"
+    }
+}
+
+priv fn build_static_layer(mut layer: exten.ui.UiLayer, atlas: exten.font.FontAtlas, dark: bool) {
+    layer.begin_rebuild()
+    let bg_r: f32 = if dark { 0.10 } else { 0.94 }
+    let bg_g: f32 = if dark { 0.12 } else { 0.95 }
+    let bg_b: f32 = if dark { 0.16 } else { 0.97 }
+    let fg_r: f32 = if dark { 0.93 } else { 0.10 }
+    let fg_g: f32 = if dark { 0.95 } else { 0.12 }
+    let fg_b: f32 = if dark { 0.98 } else { 0.16 }
+    let sub_r: f32 = if dark { 0.62 } else { 0.32 }
+    let sub_g: f32 = if dark { 0.68 } else { 0.38 }
+    let sub_b: f32 = if dark { 0.78 } else { 0.46 }
+
+    let border_r: f32 = if dark { 0.28 } else { 0.72 }
+    let border_g: f32 = if dark { 0.34 } else { 0.76 }
+    let border_b: f32 = if dark { 0.44 } else { 0.84 }
+    let r_card = exten.ui.UiRect.new(32.0, 28.0, 820.0, 148.0)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "BLEED ENGINE - 2D REACTIVE PIPELINE", 56.0, 52.0, 26.0, 0.98, 0.45, 0.42, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Red Hat Mono (Hinted Alpha Atlas) | Rounded SDF Rects", 56.0, 92.0, 22.0, fg_r, fg_g, fg_b, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Layer 0 is static: rebuilt ONCE unless theme changes.", 56.0, 128.0, 20.0, sub_r, sub_g, sub_b, 1.0)
+    layer.finish_rebuild()
+}
+
+priv fn build_controls_layer(
+    mut layer: exten.ui.UiLayer,
+    atlas: exten.font.FontAtlas,
+    dark: bool,
+    clicks: u64,
+    ptr: exten.ui.UiPointer,
+) {
+    layer.begin_rebuild()
+    let bg_r: f32 = if dark { 0.10 } else { 0.94 }
+    let bg_g: f32 = if dark { 0.12 } else { 0.95 }
+    let bg_b: f32 = if dark { 0.16 } else { 0.97 }
+    let fg_r: f32 = if dark { 0.93 } else { 0.10 }
+    let fg_g: f32 = if dark { 0.95 } else { 0.12 }
+    let fg_b: f32 = if dark { 0.98 } else { 0.16 }
+
+    let border_r: f32 = if dark { 0.28 } else { 0.72 }
+    let border_g: f32 = if dark { 0.34 } else { 0.76 }
+    let border_b: f32 = if dark { 0.44 } else { 0.84 }
+    let r_card = exten.ui.UiRect.new(32.0, 198.0, 820.0, 170.0)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "INTERACTIVE CONTROLS (0-Frame-Lag State Update)", 56.0, 220.0, 22.0, fg_r, fg_g, fg_b, 1.0)
+
+    let btn_inc = exten.ui.UiRect.new(56.0, 266.0, 260.0, 56.0)
+    let btn_rst = exten.ui.UiRect.new(332.0, 266.0, 210.0, 56.0)
+    let btn_thm = exten.ui.UiRect.new(558.0, 266.0, 268.0, 56.0)
+
+    let _ = exten.ui.draw_button(mut layer.draw_list, atlas, btn_inc, "COUNT +1 ($clicks)", 22.0, ptr)
+    let _ = exten.ui.draw_button(mut layer.draw_list, atlas, btn_rst, "RESET", 22.0, ptr)
+    let theme_label = if dark { "THEME: DARK" } else { "THEME: LIGHT" }
+    let _ = exten.ui.draw_button(mut layer.draw_list, atlas, btn_thm, theme_label, 22.0, ptr)
+    layer.finish_rebuild()
+}
+
+priv fn build_telemetry_layer(
+    mut layer: exten.ui.UiLayer,
+    atlas: exten.font.FontAtlas,
+    dark: bool,
+    cpu_ms: f32,
+    gpu_ms: f32,
+    l0_rebuilds: u64,
+    l1_rebuilds: u64,
+    l2_rebuilds: u64,
+    idle_skips: u64,
+) {
+    layer.begin_rebuild()
+    let bg_r: f32 = if dark { 0.10 } else { 0.94 }
+    let bg_g: f32 = if dark { 0.12 } else { 0.95 }
+    let bg_b: f32 = if dark { 0.16 } else { 0.97 }
+    let fg_r: f32 = if dark { 0.78 } else { 0.14 }
+    let fg_g: f32 = if dark { 0.92 } else { 0.44 }
+    let fg_b: f32 = if dark { 0.80 } else { 0.22 }
+    let blue_r: f32 = if dark { 0.68 } else { 0.15 }
+    let blue_g: f32 = if dark { 0.84 } else { 0.34 }
+    let blue_b: f32 = if dark { 0.99 } else { 0.65 }
+
+    let border_r: f32 = if dark { 0.28 } else { 0.72 }
+    let border_g: f32 = if dark { 0.34 } else { 0.76 }
+    let border_b: f32 = if dark { 0.44 } else { 0.84 }
+    let r_card = exten.ui.UiRect.new(32.0, 390.0, 820.0, 190.0)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "RETAINED DIRTY CACHE & HARDWARE LATENCY", 56.0, 412.0, 22.0, blue_r, blue_g, blue_b, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Click -> CPU Encode: ${fmt_ms(cpu_ms)}", 56.0, 452.0, 22.0, fg_r, fg_g, fg_b, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Click -> GPU Done:   ${fmt_ms(gpu_ms)}", 56.0, 486.0, 22.0, fg_r, fg_g, fg_b, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Rebuilds  L0:${l0_rebuilds}  L1:${l1_rebuilds}  L2:${l2_rebuilds}  |  Idle Skips:${idle_skips}", 56.0, 528.0, 20.0, blue_r, blue_g, blue_b, 1.0)
+    layer.finish_rebuild()
+}
+
+/// Pure-2D reactive app: zero 3D extens linked, pixel-hinted Red Hat Mono,
+/// retained dirty GPU layers, 0-frame-lag click handling, and event-driven sleep.
+pub fn main() -> u8 {
+    provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow } {
+        if !exten.gpu_metal.init(900, 620, c"Bleed Engine - 2D Reactive Pipeline") {
+            return 1
+        }
+        defer exten.gpu_metal.shutdown()
+
+        let loaded = exten.gpu_metal.load_ttf_hinted(c"assets/fonts/RedHatMono/RedHatMono[wght].ttf", 22.0)
+        let font_atlas = match loaded {
+            .Some(atlas) => atlas
+            .None => {
+                let fb = exten.font.build_default_sdf_atlas()
+                exten.gpu_metal.upload_ui_atlas(fb.width, fb.height, fb.pixels.view_of())
+                move fb
+            }
+        }
+
+        let layer_static = exten.ui.UiLayer.new(0, 256)
+        let layer_controls = exten.ui.UiLayer.new(1, 256)
+        let layer_telemetry = exten.ui.UiLayer.new(2, 256)
+
+        let input = exten.input.InputState.new()
+        let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
+
+        let dark: bool = true
+        let clicks: u64 = 0
+        let prev_hover_id: i32 = -1
+        let prev_down: bool = false
+        let last_cpu_ms: f32 = 0.0
+        let last_gpu_ms: f32 = 0.0
+        let idle_skips: u64 = 0
+        let first_frame: bool = true
+        let prev_w: u32 = core.Window.width()
+        let prev_h: u32 = core.Window.height()
+
+        let btn_inc = exten.ui.UiRect.new(56.0, 266.0, 260.0, 56.0)
+        let btn_rst = exten.ui.UiRect.new(332.0, 266.0, 210.0, 56.0)
+        let btn_thm = exten.ui.UiRect.new(558.0, 266.0, 268.0, 56.0)
+
+        while !core.Window.should_close() {
+            input.begin_frame()
+            let dx: f32 = 0.0
+            let dy: f32 = 0.0
+            let mx: f32 = 0.0
+            let my: f32 = 0.0
+            let buttons: u8 = 0
+
+            let _got_event = if first_frame {
+                exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+                true
+            } else {
+                exten.gpu_metal.wait_poll(0.05, mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+            }
+            exten.gpu_metal.mouse_pos(mut mx, mut my)
+            for i in 0..exten.input.KEY_COUNT {
+                input.set_key(i.to_u8(), raw_keys[i] != 0)
+            }
+            input.set_mouse_pos(mx, my)
+            input.set_mouse_left((buttons & 1) != 0)
+            input.set_mouse_right((buttons & 2) != 0)
+
+            if input.just_pressed(exten.input.KEY_ESC) {
+                break
+            }
+
+            let ptr = exten.ui.UiPointer {
+                x: input.mouse.x,
+                y: input.mouse.y,
+                down: input.mouse.left_down,
+                just_clicked: input.left_just_clicked(),
+            }
+
+            // 1. Hit-test and mutate state *before* painting for true 0-frame-lag response.
+            if exten.ui.hit_test_button(btn_inc, ptr) {
+                clicks += 1
+                layer_controls.mark_dirty()
+                layer_telemetry.mark_dirty()
+            } else if exten.ui.hit_test_button(btn_rst, ptr) {
+                clicks = 0
+                layer_controls.mark_dirty()
+                layer_telemetry.mark_dirty()
+            } else if exten.ui.hit_test_button(btn_thm, ptr) {
+                dark = !dark
+                layer_static.mark_dirty()
+                layer_controls.mark_dirty()
+                layer_telemetry.mark_dirty()
+            }
+
+            // 2. Mark interactive layer dirty only when hover or press state changes.
+            let hover_id: i32 = if btn_inc.contains(ptr.x, ptr.y) {
+                0
+            } else if btn_rst.contains(ptr.x, ptr.y) {
+                1
+            } else if btn_thm.contains(ptr.x, ptr.y) {
+                2
+            } else {
+                -1
+            }
+            if hover_id != prev_hover_id || ptr.down != prev_down {
+                prev_hover_id = hover_id
+                prev_down = ptr.down
+                layer_controls.mark_dirty()
+            }
+
+            // 3. Pick up latest hardware click-to-GPU completion latency when it updates.
+            let cpu_ms: f32 = 0.0
+            let gpu_ms: f32 = 0.0
+            exten.gpu_metal.latency_ms(mut cpu_ms, mut gpu_ms)
+            if (cpu_ms - last_cpu_ms).abs() > 0.01 || (gpu_ms - last_gpu_ms).abs() > 0.01 {
+                last_cpu_ms = cpu_ms
+                last_gpu_ms = gpu_ms
+                layer_telemetry.mark_dirty()
+            }
+
+            let cur_w = core.Window.width()
+            let cur_h = core.Window.height()
+            let resized = exten.gpu_metal.take_resized() || cur_w != prev_w || cur_h != prev_h
+            if resized {
+                prev_w = cur_w
+                prev_h = cur_h
+            }
+
+            let any_dirty = layer_static.needs_upload()
+                || layer_controls.needs_upload()
+                || layer_telemetry.needs_upload()
+                || first_frame
+
+            if !any_dirty && !resized {
+                idle_skips += 1
+                continue
+            }
+
+            // 4. Rebuild & upload ONLY dirty layers.
+            if layer_static.needs_upload() {
+                build_static_layer(mut layer_static, font_atlas, dark)
+                exten.gpu_metal.upload_ui_layer(layer_static.id, layer_static.draw_list.quads.view_of())
+            }
+            if layer_controls.needs_upload() {
+                build_controls_layer(mut layer_controls, font_atlas, dark, clicks, ptr)
+                exten.gpu_metal.upload_ui_layer(layer_controls.id, layer_controls.draw_list.quads.view_of())
+            }
+            if layer_telemetry.needs_upload() {
+                build_telemetry_layer(
+                    mut layer_telemetry,
+                    font_atlas,
+                    dark,
+                    last_cpu_ms,
+                    last_gpu_ms,
+                    layer_static.rebuild_count,
+                    layer_controls.rebuild_count,
+                    layer_telemetry.rebuild_count + 1,
+                    idle_skips,
+                )
+                exten.gpu_metal.upload_ui_layer(layer_telemetry.id, layer_telemetry.draw_list.quads.view_of())
+            }
+
+            // 5. Render retained GPU layers with zero depth buffer overhead.
+            let clear_r: f32 = if dark { 0.06 } else { 0.88 }
+            let clear_g: f32 = if dark { 0.07 } else { 0.90 }
+            let clear_b: f32 = if dark { 0.10 } else { 0.93 }
+            exten.gpu_metal.begin_2d_frame(clear_r, clear_g, clear_b)
+            exten.gpu_metal.draw_ui_layer(0)
+            exten.gpu_metal.draw_ui_layer(1)
+            exten.gpu_metal.draw_ui_layer(2)
+            exten.gpu_metal.end_frame()
+            first_frame = false
+        }
+        0
+    }
+}

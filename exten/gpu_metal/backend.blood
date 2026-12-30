@@ -4,6 +4,8 @@ namespace exten.gpu_metal
 pub extern service MetalHost {
     fn window_init(width: u32, height: u32, title: std.ffi.CStr) -> bool = "bleed_window_init"
     fn window_poll(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) = "bleed_window_poll"
+    fn window_wait_poll(timeout_sec: f64, mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) -> bool = "bleed_window_wait_poll"
+    fn window_take_resized() -> bool = "bleed_window_take_resized"
     fn window_mouse_pos(mut x: f32, mut y: f32) = "bleed_window_mouse_pos"
     fn window_width() -> u32 = "bleed_window_width"
     fn window_height() -> u32 = "bleed_window_height"
@@ -16,6 +18,11 @@ pub extern service MetalHost {
     fn metal_submit(mesh_id: u64, model: math.Mat4, r: f32, g: f32, b: f32, a: f32) = "bleed_metal_submit"
     fn metal_upload_ui_atlas(w: u32, h: u32, rgba: [u8]) = "bleed_metal_upload_ui_atlas"
     fn metal_load_ttf_sdf(path: std.ffi.CStr, mut glyphs: [exten.font.GlyphMetrics], mut out_w: u32, mut out_h: u32) -> bool = "bleed_metal_load_ttf_sdf"
+    fn metal_load_ttf_hinted(path: std.ffi.CStr, font_px: f32, mut glyphs: [exten.font.GlyphMetrics], mut out_w: u32, mut out_h: u32) -> bool = "bleed_metal_load_ttf_hinted"
+    fn metal_begin_2d_frame(r: f32, g: f32, b: f32) = "bleed_metal_begin_2d_frame"
+    fn metal_upload_ui_layer(slot: u32, quads: [core.UiQuad]) = "bleed_metal_upload_ui_layer"
+    fn metal_draw_ui_layer(slot: u32) = "bleed_metal_draw_ui_layer"
+    fn metal_latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) = "bleed_metal_latency_ms"
     fn metal_submit_ui(quads: [core.UiQuad]) = "bleed_metal_submit_ui"
     fn metal_end_frame() = "bleed_metal_end_frame"
 }
@@ -48,6 +55,15 @@ pub fn poll_raw(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) needs
     MetalHost.window_poll(mut keys, mut dx, mut dy, mut buttons)
 }
 
+/// Event-driven poll: sleeps up to `timeout_sec` (negative = forever) until input arrives.
+pub fn wait_poll(timeout_sec: f64, mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) -> bool needs { MetalHost } {
+    MetalHost.window_wait_poll(timeout_sec, mut keys, mut dx, mut dy, mut buttons)
+}
+
+pub fn take_resized() -> bool needs { MetalHost } {
+    MetalHost.window_take_resized()
+}
+
 pub fn mouse_pos(mut x: f32, mut y: f32) needs { MetalHost } {
     MetalHost.window_mouse_pos(mut x, mut y)
 }
@@ -68,6 +84,40 @@ pub fn load_ttf_font(path: std.ffi.CStr) -> Option<exten.font.FontAtlas> needs {
     } else {
         .None
     }
+}
+
+/// Loads a TrueType font directly at `font_px` into a pixel-hinted RGBA8 alpha atlas.
+pub fn load_ttf_hinted(path: std.ffi.CStr, font_px: f32) -> Option<exten.font.FontAtlas> needs { MetalHost } {
+    let empty_glyph = exten.font.GlyphMetrics { u0: 0.0, v0: 0.0, u1: 0.0, v1: 0.0, advance: 0.5 }
+    let glyphs: Vec<exten.font.GlyphMetrics> = Vec.filled(95, empty_glyph)
+    let w: u32 = 0
+    let h: u32 = 0
+    let ok = MetalHost.metal_load_ttf_hinted(path, font_px, mut glyphs.items.slice_mut(0, 95), mut w, mut h)
+    if ok {
+        .Some(exten.font.FontAtlas.from_gpu_alpha(w, h, move glyphs, 32u8, 1.0))
+    } else {
+        .None
+    }
+}
+
+pub fn begin_2d_frame(r: f32, g: f32, b: f32) needs { MetalHost } {
+    MetalHost.metal_begin_2d_frame(r, g, b)
+}
+
+pub fn upload_ui_layer(slot: u32, quads: [core.UiQuad]) needs { MetalHost } {
+    MetalHost.metal_upload_ui_layer(slot, quads)
+}
+
+pub fn draw_ui_layer(slot: u32) needs { MetalHost } {
+    MetalHost.metal_draw_ui_layer(slot)
+}
+
+pub fn latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) needs { MetalHost } {
+    MetalHost.metal_latency_ms(mut cpu_ms, mut gpu_ms)
+}
+
+pub fn end_frame() needs { MetalHost } {
+    MetalHost.metal_end_frame()
 }
 
 pub fn submit_ui(quads: [core.UiQuad]) needs { MetalHost } {

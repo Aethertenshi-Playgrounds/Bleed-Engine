@@ -1,0 +1,15 @@
+namespace exten.ui
+
+/// Draws an anti-aliased analytic SDF rounded rectangle stroke/border.
+pub fn draw_stroke(
+    mut dl: UiDrawList,
+    rect: UiRect,
+    radius: f32,
+    stroke_width: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    dl.push_quad(core.UiQuad.stroke(rect.x, rect.y, rect.w, rect.h, radius, stroke_width, r, g, b, a))
+}

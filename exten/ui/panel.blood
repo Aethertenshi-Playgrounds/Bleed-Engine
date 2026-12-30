@@ -1,5 +1,10 @@
 namespace exten.ui
 
+/// Draws an analytic SDF rounded rectangle panel with anti-aliased corners.
+pub fn draw_rounded_panel(mut dl: UiDrawList, rect: UiRect, radius: f32, r: f32, g: f32, b: f32, a: f32) {
+    dl.push_quad(core.UiQuad.rounded(rect.x, rect.y, rect.w, rect.h, radius, r, g, b, a))
+}
+
 /// Draws a translucent dark panel with a subtle 1-pixel border.
 pub fn draw_panel(mut dl: UiDrawList, rect: UiRect, bg_alpha: f32) {
     dl.push_rect(rect, 0.08, 0.10, 0.14, bg_alpha)

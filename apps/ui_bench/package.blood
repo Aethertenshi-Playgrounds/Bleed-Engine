@@ -1,0 +1,12 @@
+Package {
+    name: "ui_bench"
+    entry: "ui_bench.main"
+    caps: []
+    deps: [
+        Dep { name: "core" },
+        Dep { name: "exten.font" },
+        Dep { name: "exten.ui" },
+        Dep { name: "exten.input" },
+        Dep { name: "exten.gpu_metal", allow_ffi: true },
+    ]
+}

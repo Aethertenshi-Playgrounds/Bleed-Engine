@@ -1,0 +1,36 @@
+namespace exten.ui
+
+/// Retained 2D draw layer that tracks dirtiness so unchanged UI skips CPU rebuild
+/// and GPU buffer re-upload completely.
+pub struct UiLayer {
+    pub id: u32
+    pub draw_list: UiDrawList
+    pub dirty: bool
+    pub rebuild_count: u64
+}
+
+pub fn UiLayer.new(id: u32, capacity: u64) -> UiLayer {
+    UiLayer {
+        id,
+        draw_list: UiDrawList.with_capacity(capacity),
+        dirty: true,
+        rebuild_count: 0,
+    }
+}
+
+pub fn UiLayer.mark_dirty(mut l: UiLayer) {
+    l.dirty = true
+}
+
+pub fn UiLayer.begin_rebuild(mut l: UiLayer) {
+    l.draw_list.clear()
+    l.rebuild_count += 1
+}
+
+pub fn UiLayer.finish_rebuild(mut l: UiLayer) {
+    l.dirty = false
+}
+
+pub fn UiLayer.needs_upload(l: UiLayer) -> bool {
+    l.dirty
+}

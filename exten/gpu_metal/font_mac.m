@@ -245,3 +245,135 @@ bool bleed_metal_load_ttf_sdf(
     if (out_h) *out_h = (uint32_t)atlas_h;
     return true;
 }
+
+// Rasterizes a TrueType font directly at `font_px` into a pixel-hinted RGBA8 alpha atlas
+// (kind = UI_QUAD_ALPHA) for native macOS crispness in 2D apps.
+bool bleed_metal_load_ttf_hinted(
+    const char *path,
+    float font_px,
+    BleedGlyphMetrics *glyphs_out,
+    size_t glyphs_len,
+    uint32_t *out_w,
+    uint32_t *out_h
+) {
+    if (!path || !glyphs_out || glyphs_len < 95 || font_px < 8.0f) return false;
+
+    CGDataProviderRef provider = CGDataProviderCreateWithFilename(path);
+    if (!provider) return false;
+
+    CGFontRef cg_font = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (!cg_font) return false;
+
+    CTFontRef base_font = CTFontCreateWithGraphicsFont(cg_font, (CGFloat)font_px, NULL, NULL);
+    CGFontRelease(cg_font);
+    if (!base_font) return false;
+
+    // Select Medium weight (wght = 500) on variable fonts so stems stay solid at 1x.
+    CTFontRef ct_font = base_font;
+    CTFontDescriptorRef base_desc = CTFontCopyFontDescriptor(base_font);
+    if (base_desc) {
+        NSNumber *wght_tag = @(0x77676874); // 'wght'
+        CTFontDescriptorRef var_desc = CTFontDescriptorCreateCopyWithVariation(base_desc, (__bridge CFNumberRef)wght_tag, 500.0);
+        CFRelease(base_desc);
+        if (var_desc) {
+            CTFontRef var_font = CTFontCreateCopyWithAttributes(base_font, (CGFloat)font_px, NULL, var_desc);
+            CFRelease(var_desc);
+            if (var_font) {
+                CFRelease(base_font);
+                ct_font = var_font;
+            }
+        }
+    }
+
+    int cell = (int)ceilf(font_px * 1.35f);
+    if (cell < 16) cell = 16;
+    if (cell > 96) cell = 96;
+    const int cols = 16;
+    const int rows = 8;
+    const int atlas_w = cols * cell;
+    const int atlas_h = rows * cell;
+    const int first_ascii = 32;
+    const int glyph_count = 95;
+
+    size_t atlas_bytes = (size_t)atlas_w * (size_t)atlas_h * 4u;
+    uint8_t *atlas_rgba = (uint8_t *)calloc(atlas_bytes, 1);
+    uint8_t *cell_gray = (uint8_t *)calloc((size_t)(cell * cell), 1);
+    if (!atlas_rgba || !cell_gray) {
+        free(atlas_rgba);
+        free(cell_gray);
+        CFRelease(ct_font);
+        return false;
+    }
+
+    CGColorSpaceRef gray_cs = CGColorSpaceCreateDeviceGray();
+    CGContextRef ctx = CGBitmapContextCreate(cell_gray, (size_t)cell, (size_t)cell, 8, (size_t)cell, gray_cs, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray_cs);
+    if (!ctx) {
+        free(atlas_rgba);
+        free(cell_gray);
+        CFRelease(ct_font);
+        return false;
+    }
+
+    CGContextSetAllowsAntialiasing(ctx, true);
+    CGContextSetShouldAntialias(ctx, true);
+    CGContextSetAllowsFontSmoothing(ctx, true);
+    CGContextSetShouldSmoothFonts(ctx, true);
+
+    const float inv_w = 1.0f / (float)atlas_w;
+    const float inv_h = 1.0f / (float)atlas_h;
+
+    for (int i = 0; i < glyph_count; i++) {
+        UniChar ch = (UniChar)(first_ascii + i);
+        CGGlyph glyph = 0;
+        CTFontGetGlyphsForCharacters(ct_font, &ch, &glyph, 1);
+
+        CGSize adv = CGSizeZero;
+        CTFontGetAdvancesForGlyphs(ct_font, kCTFontOrientationHorizontal, &glyph, &adv, 1);
+
+        memset(cell_gray, 0, (size_t)(cell * cell));
+        CGContextSetGrayFillColor(ctx, 1.0, 1.0);
+
+        // Snap glyph position to integer pixels for crisp 1x hinting.
+        CGFloat draw_x = floor(((CGFloat)cell - adv.width) * 0.5);
+        CGFloat baseline_y = floor((CGFloat)cell * 0.26);
+        CGPoint pos = CGPointMake(draw_x, baseline_y);
+        CTFontDrawGlyphs(ct_font, &glyph, &pos, 1, ctx);
+
+        int col = i % cols;
+        int row = i / cols;
+        int ox = col * cell;
+        int oy = row * cell;
+
+        for (int y = 0; y < cell; y++) {
+            for (int x = 0; x < cell; x++) {
+                uint8_t a = cell_gray[y * cell + x];
+                size_t dst = ((size_t)(oy + y) * (size_t)atlas_w + (size_t)(ox + x)) * 4u;
+                atlas_rgba[dst] = 255u;
+                atlas_rgba[dst + 1] = 255u;
+                atlas_rgba[dst + 2] = 255u;
+                atlas_rgba[dst + 3] = a;
+            }
+        }
+
+        glyphs_out[i].u0 = (float)ox * inv_w;
+        glyphs_out[i].v0 = (float)oy * inv_h;
+        glyphs_out[i].u1 = (float)(ox + cell) * inv_w;
+        glyphs_out[i].v1 = (float)(oy + cell) * inv_h;
+        float adv_em = (float)(adv.width / (CGFloat)cell);
+        if (adv_em < 0.35f) adv_em = 0.48f;
+        glyphs_out[i].advance = adv_em;
+    }
+
+    bleed_metal_upload_ui_atlas((uint32_t)atlas_w, (uint32_t)atlas_h, atlas_rgba, atlas_bytes);
+
+    CGContextRelease(ctx);
+    free(atlas_rgba);
+    free(cell_gray);
+    CFRelease(ct_font);
+
+    if (out_w) *out_w = (uint32_t)atlas_w;
+    if (out_h) *out_h = (uint32_t)atlas_h;
+    return true;
+}
