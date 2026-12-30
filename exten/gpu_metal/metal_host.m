@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 
 typedef struct {
     float px, py, pz;
@@ -152,6 +153,7 @@ static const char *kBleedShaderSource =
     "    float stroke_w;\n"
     "    float4 color;\n"
     "    uint kind;\n"
+    "    uint img_radius_x100;\n"
     "};\n"
     "\n"
     "static float bleed_median(float r, float g, float b) {\n"
@@ -182,6 +184,7 @@ static const char *kBleedShaderSource =
     "    out.stroke_w = q.uv.y;\n"
     "    out.color = q.color;\n"
     "    out.kind = q.kind.x;\n"
+    "    out.img_radius_x100 = q.kind.y;\n"
     "    return out;\n"
     "}\n"
     "\n"
@@ -189,6 +192,7 @@ static const char *kBleedShaderSource =
     "                            constant UiUniforms &uni [[buffer(1)]],\n"
     "                            texture2d<float> atlas [[texture(0)]],\n"
     "                            texture2d<float> backdrop [[texture(1)]],\n"
+    "                            texture2d<float> img_tex [[texture(2)]],\n"
     "                            sampler samp [[sampler(0)]]) {\n"
     "    float clip_a = 1.0;\n"
     "    if (uni.clip_radius > 0.5) {\n"
@@ -199,6 +203,21 @@ static const char *kBleedShaderSource =
     "        float cd = length(max(cq, 0.0)) + min(max(cq.x, cq.y), 0.0) - cr;\n"
     "        clip_a = smoothstep(0.5, -0.5, cd);\n"
     "        if (clip_a <= 0.002) discard_fragment();\n"
+    "    }\n"
+    "    if (in.kind == 7u) {\n"
+    "        float4 texel = img_tex.sample(samp, in.uv);\n"
+    "        float edge_a = 1.0;\n"
+    "        float r = float(in.img_radius_x100) * 0.01;\n"
+    "        if (r > 0.5) {\n"
+    "            r = min(r, min(in.size.x, in.size.y) * 0.5);\n"
+    "            float2 p = in.local_px - in.size * 0.5;\n"
+    "            float2 b = in.size * 0.5 - r;\n"
+    "            float2 q = abs(p) - b;\n"
+    "            float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "            edge_a = smoothstep(0.5, -0.5, d);\n"
+    "            if (edge_a <= 0.002) discard_fragment();\n"
+    "        }\n"
+    "        return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * edge_a * clip_a);\n"
     "    }\n"
     "    if (in.kind == 6u) {\n"
     "        float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
@@ -454,6 +473,40 @@ static id<MTLTexture> g_blur_half = nil;
 static id<MTLTexture> g_blur_quarter = nil;
 static NSUInteger g_blur_w = 0;
 static NSUInteger g_blur_h = 0;
+#define BLEED_MAX_IMAGES 32
+
+typedef struct {
+    id<MTLTexture> tex;
+    uint32_t width;
+    uint32_t height;
+    _Atomic uint32_t state; // 0=Empty, 1=Loading, 2=Ready, 3=Failed
+} BleedImageSlot;
+
+static BleedImageSlot g_images[BLEED_MAX_IMAGES];
+static uint32_t g_next_image_slot = 1;
+static uint32_t g_bound_ui_image = 0;
+
+static id<MTLTexture> current_ui_image_tex(void) {
+    if (g_bound_ui_image > 0 && g_bound_ui_image < BLEED_MAX_IMAGES) {
+        if (atomic_load(&g_images[g_bound_ui_image].state) == 2 && g_images[g_bound_ui_image].tex) {
+            return g_images[g_bound_ui_image].tex;
+        }
+    }
+    return g_backdrop_fallback;
+}
+
+static uint32_t alloc_image_slot(void) {
+    for (uint32_t i = 1; i < BLEED_MAX_IMAGES; i++) {
+        uint32_t st = atomic_load(&g_images[i].state);
+        if (st == 0 || st == 3) {
+            return i;
+        }
+    }
+    uint32_t id = g_next_image_slot;
+    g_next_image_slot = (g_next_image_slot + 1 >= BLEED_MAX_IMAGES) ? 1 : (g_next_image_slot + 1);
+    return id;
+}
+
 static id<MTLBuffer> g_ui_layer_bufs[BLEED_MAX_UI_LAYERS];
 static NSUInteger g_ui_layer_counts[BLEED_MAX_UI_LAYERS];
 static bool g_in_2d_frame = false;
@@ -783,6 +836,13 @@ void bleed_window_shutdown(void) {
             g_ui_layer_bufs[i] = nil;
             g_ui_layer_counts[i] = 0;
         }
+        for (int i = 0; i < BLEED_MAX_IMAGES; i++) {
+            g_images[i].tex = nil;
+            g_images[i].width = 0;
+            g_images[i].height = 0;
+            atomic_store(&g_images[i].state, 0);
+        }
+        g_bound_ui_image = 0;
         g_ui_atlas = nil;
         g_backdrop_fallback = nil;
         g_scene_tex = nil;
@@ -981,6 +1041,7 @@ void bleed_metal_begin_2d_frame(float r, float g, float b) {
         [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
+        [g_curr_enc setFragmentTexture:current_ui_image_tex() atIndex:2];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
     }
 }
@@ -1142,6 +1203,7 @@ void bleed_metal_capture_backdrop(void) {
             [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
             [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
             [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
+            [g_curr_enc setFragmentTexture:current_ui_image_tex() atIndex:2];
             [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
             return;
         }
@@ -1159,6 +1221,7 @@ void bleed_metal_capture_backdrop(void) {
         [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
+        [g_curr_enc setFragmentTexture:current_ui_image_tex() atIndex:2];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
     }
 }
@@ -1256,6 +1319,7 @@ void bleed_metal_draw_ui_layer(uint32_t slot) {
         [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
+        [g_curr_enc setFragmentTexture:current_ui_image_tex() atIndex:2];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
     }
     [g_curr_enc setVertexBuffer:buf offset:0 atIndex:0];
@@ -1305,10 +1369,140 @@ void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
         [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
+        [g_curr_enc setFragmentTexture:current_ui_image_tex() atIndex:2];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
         [g_curr_enc drawPrimitives:MTLPrimitiveTypeTriangle
                        vertexStart:0
                        vertexCount:6
                      instanceCount:(NSUInteger)count];
     }
+}
+
+uint32_t bleed_metal_upload_image_rgba(uint32_t w, uint32_t h, const uint8_t *rgba, size_t len) {
+    if (!g_device || !rgba || w == 0 || h == 0 || len < (size_t)w * (size_t)h * 4u) return 0;
+    uint32_t slot_id = alloc_image_slot();
+    @autoreleasepool {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                      width:w
+                                                                                     height:h
+                                                                                  mipmapped:NO];
+        td.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> tex = [g_device newTextureWithDescriptor:td];
+        if (!tex) return 0;
+        [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+               mipmapLevel:0
+                 withBytes:rgba
+               bytesPerRow:(NSUInteger)w * 4u];
+        g_images[slot_id].tex = tex;
+        g_images[slot_id].width = w;
+        g_images[slot_id].height = h;
+        atomic_store(&g_images[slot_id].state, 2);
+        return slot_id;
+    }
+}
+
+uint32_t bleed_metal_load_image_async(const char *path) {
+    if (!g_device || !path || path[0] == '\0') return 0;
+    uint32_t slot_id = alloc_image_slot();
+    g_images[slot_id].tex = nil;
+    g_images[slot_id].width = 0;
+    g_images[slot_id].height = 0;
+    atomic_store(&g_images[slot_id].state, 1);
+
+    NSString *nsPath = [NSString stringWithUTF8String:path];
+    id<MTLDevice> dev = g_device;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSImage *nsImg = [[NSImage alloc] initWithContentsOfFile:nsPath];
+            if (!nsImg) {
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            NSRect rect = NSMakeRect(0, 0, nsImg.size.width, nsImg.size.height);
+            CGImageRef cgImg = [nsImg CGImageForProposedRect:&rect context:nil hints:nil];
+            if (!cgImg) {
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            size_t w = CGImageGetWidth(cgImg);
+            size_t h = CGImageGetHeight(cgImg);
+            if (w == 0 || h == 0) {
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            size_t bytes = w * h * 4u;
+            uint8_t *rgba = (uint8_t *)calloc(bytes, 1);
+            if (!rgba) {
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx = CGBitmapContextCreate(
+                rgba, w, h, 8, w * 4u, cs,
+                (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big)
+            );
+            CGColorSpaceRelease(cs);
+            if (!ctx) {
+                free(rgba);
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cgImg);
+            CGContextRelease(ctx);
+
+            // Unpremultiply RGB so straight-alpha blending matches UI quads.
+            for (size_t i = 0; i < w * h; i++) {
+                uint8_t a = rgba[i * 4u + 3u];
+                if (a > 0 && a < 255) {
+                    rgba[i * 4u + 0u] = (uint8_t)((uint32_t)rgba[i * 4u + 0u] * 255u / a);
+                    rgba[i * 4u + 1u] = (uint8_t)((uint32_t)rgba[i * 4u + 1u] * 255u / a);
+                    rgba[i * 4u + 2u] = (uint8_t)((uint32_t)rgba[i * 4u + 2u] * 255u / a);
+                }
+            }
+
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                          width:w
+                                                                                         height:h
+                                                                                      mipmapped:NO];
+            td.usage = MTLTextureUsageShaderRead;
+            id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+            if (!tex) {
+                free(rgba);
+                atomic_store(&g_images[slot_id].state, 3);
+                return;
+            }
+            [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+                   mipmapLevel:0
+                     withBytes:rgba
+                   bytesPerRow:w * 4u];
+            free(rgba);
+
+            g_images[slot_id].tex = tex;
+            g_images[slot_id].width = (uint32_t)w;
+            g_images[slot_id].height = (uint32_t)h;
+            atomic_store(&g_images[slot_id].state, 2);
+        }
+    });
+    return slot_id;
+}
+
+uint32_t bleed_metal_image_status(uint32_t slot_id, uint32_t *out_w, uint32_t *out_h) {
+    if (slot_id == 0 || slot_id >= BLEED_MAX_IMAGES) {
+        if (out_w) *out_w = 0;
+        if (out_h) *out_h = 0;
+        return 0;
+    }
+    uint32_t st = atomic_load(&g_images[slot_id].state);
+    if (st == 2) {
+        if (out_w) *out_w = g_images[slot_id].width;
+        if (out_h) *out_h = g_images[slot_id].height;
+    } else {
+        if (out_w) *out_w = 0;
+        if (out_h) *out_h = 0;
+    }
+    return st;
+}
+
+void bleed_metal_bind_ui_image(uint32_t slot_id) {
+    g_bound_ui_image = slot_id;
 }

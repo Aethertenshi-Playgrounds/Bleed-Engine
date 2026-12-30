@@ -1,0 +1,150 @@
+namespace exten.ui
+
+/// How an image is fitted inside its target `UiRect` bounds.
+@derive(Copy)
+pub enum ImageScaleMode {
+    Fit
+    Fill
+    Crop
+}
+
+/// Async loading lifecycle status for a GPU image handle.
+@derive(Copy)
+pub enum ImageStatus {
+    Empty
+    Loading
+    Ready
+    Failed
+}
+
+/// Lightweight handle to a GPU-resident image texture with dimensions and load state.
+@derive(Copy)
+pub struct ImageHandle {
+    pub id: u32
+    pub width: u32
+    pub height: u32
+    pub status: ImageStatus
+}
+
+pub fn ImageHandle.empty() -> ImageHandle {
+    ImageHandle { id: 0, width: 0, height: 0, status: .Empty }
+}
+
+pub fn ImageHandle.loading(id: u32) -> ImageHandle {
+    ImageHandle { id, width: 0, height: 0, status: .Loading }
+}
+
+pub fn ImageHandle.ready(id: u32, width: u32, height: u32) -> ImageHandle {
+    ImageHandle { id, width, height, status: .Ready }
+}
+
+pub fn ImageHandle.from_status(id: u32, status_code: u32, width: u32, height: u32) -> ImageHandle {
+    let status: ImageStatus = match status_code {
+        1 => .Loading
+        2 => .Ready
+        3 => .Failed
+        _ => .Empty
+    }
+    ImageHandle { id, width, height, status }
+}
+
+pub fn ImageHandle.is_ready(img: ImageHandle) -> bool {
+    img.status is .Ready && img.id > 0 && img.width > 0 && img.height > 0
+}
+
+pub fn ImageHandle.is_loading(img: ImageHandle) -> bool {
+    img.status is .Loading
+}
+
+pub fn ImageHandle.aspect(img: ImageHandle) -> f32 {
+    if img.height == 0 {
+        return 1.0
+    }
+    img.width.to_f32() / img.height.to_f32()
+}
+
+/// Computed screen rect and UV coordinates after applying `ImageScaleMode`.
+@derive(Copy)
+pub struct ImageLayout {
+    pub rect: UiRect
+    pub u0: f32
+    pub v0: f32
+    pub u1: f32
+    pub v1: f32
+}
+
+/// Computes destination rect and UV coordinates for `Fit`, `Fill`, or `Crop`.
+pub fn compute_image_layout(bounds: UiRect, img_w: f32, img_h: f32, mode: ImageScaleMode) -> ImageLayout {
+    if bounds.w <= 0.0 || bounds.h <= 0.0 || img_w <= 0.0 || img_h <= 0.0 {
+        return ImageLayout { rect: bounds, u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0 }
+    }
+
+    match mode {
+        .Fill => ImageLayout { rect: bounds, u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0 }
+        .Fit => {
+            let img_aspect = img_w / img_h
+            let box_aspect = bounds.w / bounds.h
+            if img_aspect > box_aspect {
+                let h = bounds.w / img_aspect
+                let y = bounds.y + (bounds.h - h) * 0.5
+                ImageLayout {
+                    rect: UiRect.new(bounds.x, y, bounds.w, h),
+                    u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
+                }
+            } else {
+                let w = bounds.h * img_aspect
+                let x = bounds.x + (bounds.w - w) * 0.5
+                ImageLayout {
+                    rect: UiRect.new(x, bounds.y, w, bounds.h),
+                    u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
+                }
+            }
+        }
+        .Crop => {
+            let img_aspect = img_w / img_h
+            let box_aspect = bounds.w / bounds.h
+            if img_aspect > box_aspect {
+                let frac = box_aspect / img_aspect
+                let pad = (1.0 - frac) * 0.5
+                ImageLayout {
+                    rect: bounds,
+                    u0: pad, v0: 0.0, u1: 1.0 - pad, v1: 1.0,
+                }
+            } else {
+                let frac = img_aspect / box_aspect
+                let pad = (1.0 - frac) * 0.5
+                ImageLayout {
+                    rect: bounds,
+                    u0: 0.0, v0: pad, u1: 1.0, v1: 1.0 - pad,
+                }
+            }
+        }
+    }
+}
+
+/// Draws an `ImageLabel` with scale mode, rounded corner radius, tint, and loading/error states.
+pub fn draw_image_label(
+    mut dl: UiDrawList,
+    bounds: UiRect,
+    img: ImageHandle,
+    mode: ImageScaleMode,
+    corner: UICorner,
+    tint: UiColor,
+    theme: UiTheme,
+) {
+    let rad = corner.radius_px(theme.metrics)
+    if img.is_ready() {
+        let layout = compute_image_layout(bounds, img.width.to_f32(), img.height.to_f32(), mode)
+        dl.push_quad(core.UiQuad.image(
+            layout.rect.x, layout.rect.y, layout.rect.w, layout.rect.h,
+            layout.u0, layout.v0, layout.u1, layout.v1,
+            rad,
+            tint.r, tint.g, tint.b, tint.a,
+        ))
+    } else if img.is_loading() {
+        draw_rounded_panel(mut dl, bounds, rad, theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+    } else {
+        draw_rounded_panel(mut dl, bounds, rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+        draw_stroke(mut dl, bounds, rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+    }
+}

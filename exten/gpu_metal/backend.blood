@@ -17,6 +17,10 @@ pub extern service MetalHost {
     fn metal_begin_frame(view_proj: math.Mat4, cam_x: f32, cam_y: f32, cam_z: f32) = "bleed_metal_begin_frame"
     fn metal_submit(mesh_id: u64, model: math.Mat4, r: f32, g: f32, b: f32, a: f32) = "bleed_metal_submit"
     fn metal_upload_ui_atlas(w: u32, h: u32, rgba: [u8]) = "bleed_metal_upload_ui_atlas"
+    fn metal_upload_image_rgba(w: u32, h: u32, rgba: [u8]) -> u32 = "bleed_metal_upload_image_rgba"
+    fn metal_load_image_async(path: std.ffi.CStr) -> u32 = "bleed_metal_load_image_async"
+    fn metal_image_status(id: u32, mut out_w: u32, mut out_h: u32) -> u32 = "bleed_metal_image_status"
+    fn metal_bind_ui_image(id: u32) = "bleed_metal_bind_ui_image"
     fn metal_load_ttf_sdf(path: std.ffi.CStr, mut glyphs: [exten.font.GlyphMetrics], mut out_w: u32, mut out_h: u32) -> bool = "bleed_metal_load_ttf_sdf"
     fn metal_load_ttf_hinted(path: std.ffi.CStr, font_px: f32, mut glyphs: [exten.font.GlyphMetrics], mut out_w: u32, mut out_h: u32) -> bool = "bleed_metal_load_ttf_hinted"
     fn metal_begin_2d_frame(r: f32, g: f32, b: f32) = "bleed_metal_begin_2d_frame"
@@ -75,6 +79,22 @@ pub fn mouse_pos(mut x: f32, mut y: f32) needs { MetalHost } {
 
 pub fn upload_ui_atlas(w: u32, h: u32, rgba: [u8]) needs { MetalHost } {
     MetalHost.metal_upload_ui_atlas(w, h, rgba)
+}
+
+pub fn upload_image_rgba(w: u32, h: u32, rgba: [u8]) -> u32 needs { MetalHost } {
+    MetalHost.metal_upload_image_rgba(w, h, rgba)
+}
+
+pub fn load_image_async(path: std.ffi.CStr) -> u32 needs { MetalHost } {
+    MetalHost.metal_load_image_async(path)
+}
+
+pub fn image_status(id: u32, mut out_w: u32, mut out_h: u32) -> u32 needs { MetalHost } {
+    MetalHost.metal_image_status(id, mut out_w, mut out_h)
+}
+
+pub fn bind_ui_image(id: u32) needs { MetalHost } {
+    MetalHost.metal_bind_ui_image(id)
 }
 
 /// Loads a TrueType font into a GPU-resident 1024x512 single-channel SDF atlas via CoreText.

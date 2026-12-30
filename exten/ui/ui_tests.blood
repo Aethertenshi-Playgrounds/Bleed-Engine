@@ -303,3 +303,45 @@ test "scrolling frame tick and drag allocate zero heap memory" {
     run_zero_alloc_scroll(mut sf, m)
     assert sf.offset_y > 0.0
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_image_label(mut dl: UiDrawList, bounds: UiRect, img: ImageHandle, theme: UiTheme) {
+    dl.clear()
+    draw_image_label(mut dl, bounds, img, .Crop, UICorner.dp(10.0), UiColor.rgba(1.0, 1.0, 1.0, 1.0), theme)
+}
+
+test "image label layout computes fit fill and crop rects and uvs" {
+    let box_r = UiRect.new(0.0, 0.0, 200.0, 200.0)
+
+    let fit = compute_image_layout(box_r, 400.0, 200.0, .Fit)
+    assert (fit.rect.w - 200.0).abs() < 0.01
+    assert (fit.rect.h - 100.0).abs() < 0.01
+    assert (fit.rect.y - 50.0).abs() < 0.01
+    assert fit.u0 == 0.0 && fit.u1 == 1.0
+
+    let fill = compute_image_layout(box_r, 400.0, 200.0, .Fill)
+    assert fill.rect.w == 200.0 && fill.rect.h == 200.0
+    assert fill.u0 == 0.0 && fill.v0 == 0.0 && fill.u1 == 1.0 && fill.v1 == 1.0
+
+    let crop = compute_image_layout(box_r, 400.0, 200.0, .Crop)
+    assert crop.rect.w == 200.0 && crop.rect.h == 200.0
+    assert (crop.u0 - 0.25).abs() < 0.01
+    assert (crop.u1 - 0.75).abs() < 0.01
+}
+
+test "draw_image_label emits image quad when ready and placeholder when loading" {
+    let theme = UiTheme.dark(UiMetrics.default())
+    let dl = UiDrawList.with_capacity(4)
+    let bounds = UiRect.new(10.0, 20.0, 200.0, 160.0)
+
+    let loading = ImageHandle.loading(1)
+    draw_image_label(mut dl, bounds, loading, .Fit, UICorner.dp(8.0), UiColor.rgba(1.0, 1.0, 1.0, 1.0), theme)
+    assert dl.len() == 1
+    assert dl.quads[0].kind == core.UI_QUAD_SOLID
+
+    let ready = ImageHandle.ready(1, 640, 400)
+    run_zero_alloc_image_label(mut dl, bounds, ready, theme)
+    assert dl.len() == 1
+    assert dl.quads[0].kind == core.UI_QUAD_IMAGE
+    assert dl.quads[0].pad0 == 1000
+}

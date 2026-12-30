@@ -14,6 +14,8 @@ pub const UI_QUAD_STROKE: u32 = 4
 pub const UI_QUAD_SHADOW: u32 = 5
 /// Frosted glass panel quad sampling the blurred backdrop texture.
 pub const UI_QUAD_GLASS: u32 = 6
+/// Textured image quad sampling the currently bound UI image texture.
+pub const UI_QUAD_IMAGE: u32 = 7
 
 /// 64-byte screen-space 2D UI quad matching the Metal `BleedUiQuad` layout.
 /// Origin is top-left in backing framebuffer pixels.
@@ -112,5 +114,22 @@ pub fn UiQuad.glyph(
         r, g, b, a,
         kind,
         pad0: 0, pad1: 0, pad2: 0,
+    }
+}
+
+pub fn UiQuad.image(
+    x: f32, y: f32, w: f32, h: f32,
+    u0: f32, v0: f32, u1: f32, v1: f32,
+    radius: f32,
+    r: f32, g: f32, b: f32, a: f32,
+) -> UiQuad {
+    UiQuad {
+        x, y, w, h,
+        u0, v0, u1, v1,
+        r, g, b, a,
+        kind: UI_QUAD_IMAGE,
+        pad0: if radius > 0.0 { (radius * 100.0).to_u32() } else { 0 },
+        pad1: 0,
+        pad2: 0,
     }
 }
