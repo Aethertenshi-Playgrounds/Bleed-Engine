@@ -1,0 +1,10 @@
+Package {
+    name: "exten.mobile_sim"
+    caps: []
+    deps: [
+        Dep { name: "core" },
+        Dep { name: "exten.font" },
+        Dep { name: "exten.ui" },
+        Dep { name: "exten.touch" },
+    ]
+}

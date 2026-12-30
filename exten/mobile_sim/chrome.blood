@@ -1,0 +1,83 @@
+namespace exten.mobile_sim
+
+/// Renders the outer phone bezel, drop shadow, and screen background.
+pub fn draw_phone_bezel(mut dl: exten.ui.UiDrawList, vp: SimViewport, profile: DeviceProfile) {
+    let bezel_pad = 12.0 * vp.scale
+    let r = profile.corner_radius * vp.scale
+    let bezel = exten.ui.UiRect.new(
+        vp.screen.x - bezel_pad,
+        vp.screen.y - bezel_pad,
+        vp.screen.w + bezel_pad * 2.0,
+        vp.screen.h + bezel_pad * 2.0,
+    )
+    exten.ui.draw_shadow(mut dl, bezel, 0.0, 12.0, r + bezel_pad * 0.5, 28.0, 0.0, 0.0, 0.0, 0.55)
+    exten.ui.draw_rounded_panel(mut dl, bezel, r + bezel_pad * 0.5, 0.05, 0.06, 0.08, 1.0)
+    exten.ui.draw_stroke(mut dl, bezel, r + bezel_pad * 0.5, 2.0, 0.24, 0.27, 0.34, 0.90)
+    exten.ui.draw_rounded_panel(mut dl, vp.screen, r, 0.08, 0.09, 0.12, 1.0)
+}
+
+/// Renders simulated camera punch-hole, Android gesture pill, and optional safe-area guides.
+pub fn draw_safe_area_overlay(
+    mut dl: exten.ui.UiDrawList,
+    vp: SimViewport,
+    profile: DeviceProfile,
+    show_guides: bool,
+) {
+    if show_guides {
+        if profile.safe.top > 0.0 {
+            let top_r = vp.phone_to_host_rect(exten.ui.UiRect.new(0.0, 0.0, vp.logical_w, profile.safe.top))
+            dl.push_rect(top_r, 0.95, 0.28, 0.34, 0.22)
+        }
+        if profile.safe.bottom > 0.0 {
+            let bot_r = vp.phone_to_host_rect(exten.ui.UiRect.new(0.0, vp.logical_h - profile.safe.bottom, vp.logical_w, profile.safe.bottom))
+            dl.push_rect(bot_r, 0.28, 0.62, 0.98, 0.22)
+        }
+        if profile.safe.left > 0.0 {
+            let left_r = vp.phone_to_host_rect(exten.ui.UiRect.new(0.0, 0.0, profile.safe.left, vp.logical_h))
+            dl.push_rect(left_r, 0.95, 0.28, 0.34, 0.22)
+        }
+    }
+
+    // Camera punch-hole
+    let hole_d = 12.0 * vp.scale
+    if profile.landscape {
+        let hx = vp.screen.x + 12.0 * vp.scale
+        let hy = vp.screen.y + (vp.screen.h - hole_d) * 0.5
+        exten.ui.draw_rounded_panel(mut dl, exten.ui.UiRect.new(hx, hy, hole_d, hole_d), hole_d * 0.5, 0.02, 0.02, 0.03, 1.0)
+    } else {
+        let hx = vp.screen.x + (vp.screen.w - hole_d) * 0.5
+        let hy = vp.screen.y + 11.0 * vp.scale
+        exten.ui.draw_rounded_panel(mut dl, exten.ui.UiRect.new(hx, hy, hole_d, hole_d), hole_d * 0.5, 0.02, 0.02, 0.03, 1.0)
+    }
+
+    // Android gesture navigation pill
+    let pill_w = (if profile.landscape { 160.0 } else { 116.0 }) * vp.scale
+    let pill_h = 4.5 * vp.scale
+    let pill_x = vp.screen.x + (vp.screen.w - pill_w) * 0.5
+    let pill_y = vp.screen.y + vp.screen.h - 11.0 * vp.scale
+    exten.ui.draw_rounded_panel(mut dl, exten.ui.UiRect.new(pill_x, pill_y, pill_w, pill_h), pill_h * 0.5, 0.85, 0.88, 0.94, 0.65)
+}
+
+/// Draws a Chrome-DevTools-style translucent circular touch indicator inside the phone screen.
+pub fn draw_touch_cursor(
+    mut dl: exten.ui.UiDrawList,
+    vp: SimViewport,
+    touch: exten.touch.TouchState,
+    host_x: f32,
+    host_y: f32,
+) {
+    if !vp.contains_host(host_x, host_y) {
+        return
+    }
+    let pressed = touch.is_down()
+    let d: f32 = if pressed { 30.0 } else { 26.0 }
+    let r = d * 0.5
+    let rect = exten.ui.UiRect.new(host_x - r, host_y - r, d, d)
+    if pressed {
+        exten.ui.draw_rounded_panel(mut dl, rect, r, 0.98, 0.38, 0.42, 0.36)
+        exten.ui.draw_stroke(mut dl, rect, r, 2.0, 1.0, 0.82, 0.84, 0.92)
+    } else {
+        exten.ui.draw_rounded_panel(mut dl, rect, r, 0.85, 0.88, 0.94, 0.22)
+        exten.ui.draw_stroke(mut dl, rect, r, 1.5, 0.92, 0.95, 1.0, 0.55)
+    }
+}

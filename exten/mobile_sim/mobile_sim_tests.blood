@@ -1,0 +1,42 @@
+namespace exten.mobile_sim
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "device profile rotates dimensions and safe areas in landscape" {
+    let p = DeviceProfile.from_preset(.PixelPhone, false)
+    let l = DeviceProfile.from_preset(.PixelPhone, true)
+    assert approx_eq(p.width, 412.0, 1e-4)
+    assert approx_eq(p.height, 915.0, 1e-4)
+    assert approx_eq(l.width, 915.0, 1e-4)
+    assert approx_eq(l.height, 412.0, 1e-4)
+    assert approx_eq(l.safe.left, p.safe.top, 1e-4)
+    assert DevicePreset.PixelPhone.next() is .WidePhone
+}
+
+test "viewport centers scales down and round-trips coordinates" {
+    let p = DeviceProfile.from_preset(.PixelPhone, false)
+    let vp = SimViewport.compute(1120.0, 920.0, 58.0, p)
+    assert vp.scale < 1.0 && vp.scale > 0.5
+
+    let px = 123.0
+    let py = 456.0
+    let hx = vp.phone_to_host_x(px)
+    let hy = vp.phone_to_host_y(py)
+    assert vp.contains_host(hx, hy)
+    assert approx_eq(vp.host_to_phone_x(hx), px, 1e-3)
+    assert approx_eq(vp.host_to_phone_y(hy), py, 1e-3)
+}
+
+test "chrome helpers emit bezel safe area and touch cursor quads" {
+    let p = DeviceProfile.from_preset(.CompactAndroid, false)
+    let vp = SimViewport.compute(1000.0, 900.0, 58.0, p)
+    let dl = exten.ui.UiDrawList.with_capacity(32)
+    let ts = exten.touch.TouchState.new()
+
+    draw_phone_bezel(mut dl, vp, p)
+    draw_safe_area_overlay(mut dl, vp, p, true)
+    draw_touch_cursor(mut dl, vp, ts, vp.screen.x + 20.0, vp.screen.y + 20.0)
+    assert dl.len() >= 10
+}

@@ -1,0 +1,69 @@
+namespace exten.mobile_sim
+
+/// Computed host-space rectangle and uniform scale factor for the simulated phone screen.
+@derive(Copy)
+pub struct SimViewport {
+    pub screen: exten.ui.UiRect
+    pub scale: f32
+    pub logical_w: f32
+    pub logical_h: f32
+}
+
+/// Centers `profile` inside `(host_w, host_h)` below `toolbar_h` with padding,
+/// scaling down proportionally when the host window is smaller than the preset.
+pub fn SimViewport.compute(
+    host_w: f32,
+    host_h: f32,
+    toolbar_h: f32,
+    profile: DeviceProfile,
+) -> SimViewport {
+    let pad: f32 = 28.0
+    let avail_w = if host_w - pad * 2.0 > 64.0 { host_w - pad * 2.0 } else { 64.0 }
+    let avail_h = if host_h - toolbar_h - pad * 2.0 > 64.0 { host_h - toolbar_h - pad * 2.0 } else { 64.0 }
+
+    let sx = avail_w / profile.width
+    let sy = avail_h / profile.height
+    let fit = if sx < sy { sx } else { sy }
+    let scale = if fit < 1.0 { fit } else { 1.0 }
+
+    let sw = profile.width * scale
+    let sh = profile.height * scale
+    let sx0 = (host_w - sw) * 0.5
+    let sy0 = toolbar_h + (host_h - toolbar_h - sh) * 0.5
+
+    SimViewport {
+        screen: exten.ui.UiRect.new(sx0, sy0, sw, sh),
+        scale,
+        logical_w: profile.width,
+        logical_h: profile.height,
+    }
+}
+
+pub fn SimViewport.contains_host(vp: SimViewport, hx: f32, hy: f32) -> bool {
+    vp.screen.contains(hx, hy)
+}
+
+pub fn SimViewport.host_to_phone_x(vp: SimViewport, hx: f32) -> f32 {
+    if vp.scale > 0.0 { (hx - vp.screen.x) / vp.scale } else { 0.0 }
+}
+
+pub fn SimViewport.host_to_phone_y(vp: SimViewport, hy: f32) -> f32 {
+    if vp.scale > 0.0 { (hy - vp.screen.y) / vp.scale } else { 0.0 }
+}
+
+pub fn SimViewport.phone_to_host_x(vp: SimViewport, px: f32) -> f32 {
+    vp.screen.x + px * vp.scale
+}
+
+pub fn SimViewport.phone_to_host_y(vp: SimViewport, py: f32) -> f32 {
+    vp.screen.y + py * vp.scale
+}
+
+pub fn SimViewport.phone_to_host_rect(vp: SimViewport, r: exten.ui.UiRect) -> exten.ui.UiRect {
+    exten.ui.UiRect.new(
+        vp.screen.x + r.x * vp.scale,
+        vp.screen.y + r.y * vp.scale,
+        r.w * vp.scale,
+        r.h * vp.scale,
+    )
+}

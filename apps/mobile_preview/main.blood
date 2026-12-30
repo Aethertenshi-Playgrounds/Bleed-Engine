@@ -1,0 +1,251 @@
+namespace mobile_preview
+
+priv fn swipe_name(dir: exten.touch.SwipeDir) -> str {
+    match dir {
+        .None => "NONE"
+        .Left => "SWIPE LEFT"
+        .Right => "SWIPE RIGHT"
+        .Up => "SWIPE UP"
+        .Down => "SWIPE DOWN"
+    }
+}
+
+/// Interactive Chrome-DevTools-style mobile previewer running natively in Metal on macOS.
+/// Translates desktop mouse events into `exten.touch.TouchState` inside a simulated Android frame.
+pub fn main() -> u8 {
+    provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow } {
+        if !exten.gpu_metal.init(1120, 920, c"Bleed Engine - Mobile Preview") {
+            return 1
+        }
+        defer exten.gpu_metal.shutdown()
+
+        let loaded = exten.gpu_metal.load_ttf_hinted(c"assets/fonts/RedHatMono/RedHatMono[wght].ttf", 20.0)
+        let font_atlas = match loaded {
+            .Some(atlas) => atlas
+            .None => {
+                let fb = exten.font.build_default_sdf_atlas()
+                exten.gpu_metal.upload_ui_atlas(fb.width, fb.height, fb.pixels.view_of())
+                move fb
+            }
+        }
+
+        let dl = exten.ui.UiDrawList.with_capacity(1024)
+        let input = exten.input.InputState.new()
+        let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
+        let touch = exten.touch.TouchState.new()
+
+        let preset = exten.mobile_sim.DevicePreset.PixelPhone
+        let landscape: bool = false
+        let show_guides: bool = true
+
+        let tap_count: u64 = 0
+        let long_press_count: u64 = 0
+        let last_gesture = "READY"
+        let scroll_y: f32 = 0.0
+        let scroll_spring = exten.anim.Spring.settled(0.0, 140.0, 22.0)
+
+        let was_touching: bool = false
+        let last_ns = std.perf.now_ns()
+        let toolbar_h: f32 = 62.0
+
+        while !core.Window.should_close() {
+            input.begin_frame()
+            let dx: f32 = 0.0
+            let dy: f32 = 0.0
+            let mx: f32 = 0.0
+            let my: f32 = 0.0
+            let buttons: u8 = 0
+
+            let busy = touch.is_down() || scroll_spring.is_active()
+            if busy {
+                exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+            } else {
+                let _ = exten.gpu_metal.wait_poll(0.05, mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+            }
+
+            let now_ns = std.perf.now_ns()
+            let raw_dt = (now_ns - last_ns).to_f32() / 1_000_000_000.0
+            let dt = if raw_dt < 0.001 { 0.001 } else if raw_dt > 0.05 { 0.05 } else { raw_dt }
+            last_ns = now_ns
+
+            exten.gpu_metal.mouse_pos(mut mx, mut my)
+            for i in 0..exten.input.KEY_COUNT {
+                input.set_key(i.to_u8(), raw_keys[i] != 0)
+            }
+            input.set_mouse_pos(mx, my)
+            input.set_mouse_left((buttons & 1) != 0)
+            input.set_mouse_right((buttons & 2) != 0)
+
+            if input.just_pressed(exten.input.KEY_ESC) {
+                break
+            }
+
+            let _ = exten.gpu_metal.take_resized()
+            let host_w = core.Window.width().to_f32()
+            let host_h = core.Window.height().to_f32()
+            if host_w < 1.0 || host_h < 1.0 {
+                continue
+            }
+
+            let ptr = exten.ui.UiPointer {
+                x: input.mouse.x,
+                y: input.mouse.y,
+                down: input.mouse.left_down,
+                just_clicked: input.left_just_clicked(),
+            }
+
+            // DevTools toolbar buttons (host coordinates)
+            let btn_dev = exten.ui.UiRect.new(18.0, 12.0, 290.0, 38.0)
+            let btn_ori = exten.ui.UiRect.new(320.0, 12.0, 250.0, 38.0)
+            let btn_saf = exten.ui.UiRect.new(582.0, 12.0, 220.0, 38.0)
+
+            if exten.ui.hit_test_button(btn_dev, ptr) {
+                preset = preset.next()
+            } else if exten.ui.hit_test_button(btn_ori, ptr) {
+                landscape = !landscape
+                scroll_y = 0.0
+                scroll_spring.value = 0.0
+                scroll_spring.target = 0.0
+                scroll_spring.velocity = 0.0
+                scroll_spring.active = false
+            } else if exten.ui.hit_test_button(btn_saf, ptr) {
+                show_guides = !show_guides
+            }
+
+            let profile = exten.mobile_sim.DeviceProfile.from_preset(preset, landscape)
+            let vp = exten.mobile_sim.SimViewport.compute(host_w, host_h, toolbar_h, profile)
+
+            // Translate mouse into simulated Android touch events inside `vp.screen`.
+            touch.begin_frame(dt)
+            let in_phone = vp.contains_host(input.mouse.x, input.mouse.y)
+            let px = vp.host_to_phone_x(input.mouse.x)
+            let py = vp.host_to_phone_y(input.mouse.y)
+
+            if ptr.just_clicked && in_phone {
+                touch.feed_down(1, px, py)
+                was_touching = true
+            } else if was_touching && ptr.down {
+                touch.feed_move(1, px, py, dt)
+            } else if was_touching && !ptr.down {
+                touch.feed_up(1, px, py)
+                was_touching = false
+            }
+
+            // Mobile app state driven ONLY by `exten.touch.TouchState`.
+            let pad_x = profile.safe.left + 20.0
+            let content_w = profile.width - profile.safe.left - profile.safe.right - 40.0
+            let top_y = profile.safe.top + 28.0
+            let tap_btn_logical = exten.ui.UiRect.new(pad_x, top_y + 52.0, content_w, 56.0)
+
+            if touch.gestures.tapped {
+                if tap_btn_logical.contains(touch.gestures.tap_x, touch.gestures.tap_y) {
+                    tap_count += 1
+                    last_gesture = "TAP BUTTON"
+                } else {
+                    last_gesture = "TAP"
+                }
+            }
+            if touch.gestures.long_pressed {
+                long_press_count += 1
+                last_gesture = "LONG PRESS"
+            }
+            if touch.gestures.dragging {
+                scroll_y += touch.gestures.drag_dy
+                if scroll_y > 120.0 { scroll_y = 120.0 }
+                if scroll_y < -200.0 { scroll_y = -200.0 }
+                scroll_spring.value = scroll_y
+                scroll_spring.active = false
+                last_gesture = "DRAGGING"
+            }
+            if !(touch.gestures.swipe is .None) {
+                last_gesture = swipe_name(touch.gestures.swipe)
+                let flick_target = scroll_y + touch.gestures.swipe_vy * 0.18
+                let clamped = if flick_target > 0.0 { 0.0 } else if flick_target < -140.0 { -140.0 } else { flick_target }
+                scroll_spring.set_target(clamped)
+            } else if !touch.is_down() && (scroll_y > 0.0 || scroll_y < -140.0) {
+                let target = if scroll_y > 0.0 { 0.0 } else { -140.0 }
+                scroll_spring.set_target(target)
+            }
+            if scroll_spring.tick(dt) {
+                scroll_y = scroll_spring.value
+            }
+
+            // Paint host toolbar + simulated phone frame + mobile app UI.
+            dl.clear()
+            dl.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), 0.10, 0.11, 0.14, 1.0)
+            dl.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.5, host_w, 1.5), 0.24, 0.27, 0.34, 1.0)
+
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_dev, "DEVICE: ${preset.label()}", 16.0, ptr)
+            let ori_lbl = if landscape { "ORIENT: LANDSCAPE" } else { "ORIENT: PORTRAIT" }
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_ori, ori_lbl, 16.0, ptr)
+            let saf_lbl = if show_guides { "SAFE GUIDES: ON" } else { "SAFE GUIDES: OFF" }
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_saf, saf_lbl, 16.0, ptr)
+
+            exten.mobile_sim.draw_phone_bezel(mut dl, vp, profile)
+
+            // Mobile app content inside `vp.screen`.
+            let s = vp.scale
+            exten.ui.draw_label(
+                mut dl, font_atlas, "BLEED MOBILE APP",
+                vp.phone_to_host_x(pad_x), vp.phone_to_host_y(top_y), 22.0 * s,
+                0.98, 0.45, 0.42, 1.0,
+            )
+
+            // Touch-driven tap button (no hover highlight — mimics real touch screen).
+            let tap_host = vp.phone_to_host_rect(tap_btn_logical)
+            let tap_pressed = touch.is_down() && tap_btn_logical.contains(touch.x(), touch.y())
+            if tap_pressed {
+                exten.ui.draw_rounded_panel(mut dl, tap_host, 10.0 * s, 0.86, 0.26, 0.32, 1.0)
+            } else {
+                exten.ui.draw_rounded_panel(mut dl, tap_host, 10.0 * s, 0.72, 0.20, 0.27, 1.0)
+            }
+            exten.ui.draw_stroke(mut dl, tap_host, 10.0 * s, 1.5, 0.98, 0.56, 0.58, 0.85)
+            let tap_txt = "TAP ME ($tap_count)"
+            let tw = exten.font.measure_text(font_atlas, tap_txt, 18.0 * s)
+            exten.ui.draw_label(
+                mut dl, font_atlas, tap_txt,
+                tap_host.x + (tap_host.w - tw) * 0.5,
+                tap_host.y + (tap_host.h - 18.0 * s) * 0.5,
+                18.0 * s, 1.0, 0.97, 0.98, 1.0,
+            )
+
+            // Status card showing gesture & long-press counter.
+            let card1 = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 126.0 + scroll_y * 0.25, content_w, 96.0))
+            exten.ui.draw_rounded_panel(mut dl, card1, 10.0 * s, 0.14, 0.16, 0.22, 1.0)
+            exten.ui.draw_stroke(mut dl, card1, 10.0 * s, 1.2, 0.32, 0.38, 0.50, 0.90)
+            exten.ui.draw_label(
+                mut dl, font_atlas, "GESTURE: $last_gesture",
+                card1.x + 14.0 * s, card1.y + 18.0 * s, 16.0 * s,
+                0.76, 0.92, 0.80, 1.0,
+            )
+            exten.ui.draw_label(
+                mut dl, font_atlas, "LONG PRESS: $long_press_count",
+                card1.x + 14.0 * s, card1.y + 52.0 * s, 16.0 * s,
+                0.72, 0.84, 0.98, 1.0,
+            )
+
+            // Draggable / flickable card hint.
+            let card2 = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 240.0 + scroll_y * 0.4, content_w, 84.0))
+            exten.ui.draw_rounded_panel(mut dl, card2, 10.0 * s, 0.12, 0.14, 0.19, 1.0)
+            exten.ui.draw_stroke(mut dl, card2, 10.0 * s, 1.2, 0.28, 0.32, 0.42, 0.85)
+            exten.ui.draw_label(
+                mut dl, font_atlas, "DRAG / FLICK AREA",
+                card2.x + 14.0 * s, card2.y + 18.0 * s, 16.0 * s,
+                0.92, 0.94, 0.98, 1.0,
+            )
+            exten.ui.draw_label(
+                mut dl, font_atlas, "Spring Y: ${scroll_y.to_i64()}",
+                card2.x + 14.0 * s, card2.y + 46.0 * s, 15.0 * s,
+                0.62, 0.68, 0.78, 1.0,
+            )
+
+            exten.mobile_sim.draw_safe_area_overlay(mut dl, vp, profile, show_guides)
+            exten.mobile_sim.draw_touch_cursor(mut dl, vp, touch, input.mouse.x, input.mouse.y)
+
+            exten.gpu_metal.begin_2d_frame(0.05, 0.06, 0.08)
+            exten.gpu_metal.submit_ui(dl.quads.view_of())
+            exten.gpu_metal.end_frame()
+        }
+        0
+    }
+}

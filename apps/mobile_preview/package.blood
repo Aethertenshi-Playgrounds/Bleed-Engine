@@ -1,0 +1,15 @@
+Package {
+    name: "mobile_preview"
+    entry: "mobile_preview.main"
+    caps: []
+    deps: [
+        Dep { name: "core" },
+        Dep { name: "exten.font" },
+        Dep { name: "exten.ui" },
+        Dep { name: "exten.input" },
+        Dep { name: "exten.anim" },
+        Dep { name: "exten.touch" },
+        Dep { name: "exten.mobile_sim" },
+        Dep { name: "exten.gpu_metal", allow_ffi: true },
+    ]
+}

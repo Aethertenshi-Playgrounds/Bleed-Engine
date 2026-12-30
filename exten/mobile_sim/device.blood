@@ -1,0 +1,99 @@
+namespace exten.mobile_sim
+
+/// Common Android logical screen presets for desktop mobile previewing.
+@derive(Copy, Eq)
+pub enum DevicePreset {
+    CompactAndroid
+    PixelPhone
+    WidePhone
+}
+
+/// Safe-area insets (status bar / camera cutout / gesture pill) in logical pixels.
+@derive(Copy)
+pub struct SafeArea {
+    pub top: f32
+    pub bottom: f32
+    pub left: f32
+    pub right: f32
+}
+
+/// Resolved dimensions, corner radius, density scale, and safe areas for a device.
+@derive(Copy)
+pub struct DeviceProfile {
+    pub width: f32
+    pub height: f32
+    pub corner_radius: f32
+    pub density: f32
+    pub safe: SafeArea
+    pub landscape: bool
+}
+
+pub fn DevicePreset.label(preset: DevicePreset) -> str {
+    match preset {
+        .CompactAndroid => "Compact 360x800"
+        .PixelPhone => "Pixel 412x915"
+        .WidePhone => "Wide 480x960"
+    }
+}
+
+pub fn DevicePreset.next(preset: DevicePreset) -> DevicePreset {
+    match preset {
+        .CompactAndroid => .PixelPhone
+        .PixelPhone => .WidePhone
+        .WidePhone => .CompactAndroid
+    }
+}
+
+pub fn DeviceProfile.from_preset(preset: DevicePreset, landscape: bool) -> DeviceProfile {
+    let base_w: f32 = match preset {
+        .CompactAndroid => 360.0
+        .PixelPhone => 412.0
+        .WidePhone => 480.0
+    }
+    let base_h: f32 = match preset {
+        .CompactAndroid => 800.0
+        .PixelPhone => 915.0
+        .WidePhone => 960.0
+    }
+    let radius: f32 = match preset {
+        .CompactAndroid => 28.0
+        .PixelPhone => 34.0
+        .WidePhone => 30.0
+    }
+    let density: f32 = match preset {
+        .CompactAndroid => 2.0
+        .PixelPhone => 2.625
+        .WidePhone => 2.5
+    }
+    let portrait_safe = SafeArea {
+        top: 34.0,
+        bottom: 24.0,
+        left: 0.0,
+        right: 0.0,
+    }
+
+    if landscape {
+        DeviceProfile {
+            width: base_h,
+            height: base_w,
+            corner_radius: radius,
+            density,
+            safe: SafeArea {
+                top: 0.0,
+                bottom: 20.0,
+                left: portrait_safe.top,
+                right: 0.0,
+            },
+            landscape: true,
+        }
+    } else {
+        DeviceProfile {
+            width: base_w,
+            height: base_h,
+            corner_radius: radius,
+            density,
+            safe: portrait_safe,
+            landscape: false,
+        }
+    }
+}
