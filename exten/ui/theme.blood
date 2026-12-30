@@ -1,0 +1,107 @@
+namespace exten.ui
+
+/// Normalized RGBA color token (0.0..=1.0).
+@derive(Copy)
+pub struct UiColor {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub a: f32
+}
+
+pub fn UiColor.rgba(r: f32, g: f32, b: f32, a: f32) -> UiColor {
+    UiColor { r, g, b, a }
+}
+
+/// Display density and system font scale used to convert `dp` and `sp` to pixels.
+@derive(Copy)
+pub struct UiMetrics {
+    pub density: f32
+    pub font_scale: f32
+}
+
+pub fn UiMetrics.default() -> UiMetrics {
+    UiMetrics { density: 1.0, font_scale: 1.0 }
+}
+
+pub fn UiMetrics.dp(m: UiMetrics, val: f32) -> f32 {
+    val * m.density
+}
+
+pub fn UiMetrics.sp(m: UiMetrics, val: f32) -> f32 {
+    val * m.density * m.font_scale
+}
+
+/// Minimum Android accessibility touch target size (48 dp).
+pub fn UiMetrics.min_touch_target(m: UiMetrics) -> f32 {
+    48.0 * m.density
+}
+
+/// Expands `r` around its center so width and height are at least `48 dp`.
+pub fn UiMetrics.ensure_touch_rect(m: UiMetrics, r: UiRect) -> UiRect {
+    let min_px = m.min_touch_target()
+    let nw = if r.w < min_px { min_px } else { r.w }
+    let nh = if r.h < min_px { min_px } else { r.h }
+    let nx = r.x - (nw - r.w) * 0.5
+    let ny = r.y - (nh - r.h) * 0.5
+    UiRect { x: nx, y: ny, w: nw, h: nh }
+}
+
+/// Semantic color, radius, and metric tokens shared across all P0/P1 UI components.
+pub struct UiTheme {
+    pub bg: UiColor
+    pub surface: UiColor
+    pub surface_alt: UiColor
+    pub border: UiColor
+    pub accent: UiColor
+    pub accent_pressed: UiColor
+    pub text_primary: UiColor
+    pub text_secondary: UiColor
+    pub text_disabled: UiColor
+    pub success: UiColor
+    pub danger: UiColor
+    pub radius_sm: f32
+    pub radius_md: f32
+    pub radius_lg: f32
+    pub metrics: UiMetrics
+}
+
+pub fn UiTheme.dark(metrics: UiMetrics) -> UiTheme {
+    UiTheme {
+        bg: UiColor.rgba(0.06, 0.07, 0.10, 1.0),
+        surface: UiColor.rgba(0.12, 0.14, 0.19, 1.0),
+        surface_alt: UiColor.rgba(0.16, 0.18, 0.25, 1.0),
+        border: UiColor.rgba(0.30, 0.35, 0.46, 0.90),
+        accent: UiColor.rgba(0.86, 0.12, 0.23, 1.0),
+        accent_pressed: UiColor.rgba(0.96, 0.28, 0.36, 1.0),
+        text_primary: UiColor.rgba(0.94, 0.96, 0.99, 1.0),
+        text_secondary: UiColor.rgba(0.64, 0.70, 0.80, 1.0),
+        text_disabled: UiColor.rgba(0.42, 0.46, 0.54, 1.0),
+        success: UiColor.rgba(0.34, 0.82, 0.56, 1.0),
+        danger: UiColor.rgba(0.96, 0.36, 0.38, 1.0),
+        radius_sm: 6.0,
+        radius_md: 10.0,
+        radius_lg: 14.0,
+        metrics,
+    }
+}
+
+pub fn UiTheme.light(metrics: UiMetrics) -> UiTheme {
+    UiTheme {
+        bg: UiColor.rgba(0.92, 0.93, 0.96, 1.0),
+        surface: UiColor.rgba(0.98, 0.98, 0.99, 1.0),
+        surface_alt: UiColor.rgba(0.90, 0.92, 0.96, 1.0),
+        border: UiColor.rgba(0.72, 0.76, 0.84, 0.95),
+        accent: UiColor.rgba(0.82, 0.10, 0.21, 1.0),
+        accent_pressed: UiColor.rgba(0.68, 0.08, 0.18, 1.0),
+        text_primary: UiColor.rgba(0.09, 0.11, 0.15, 1.0),
+        text_secondary: UiColor.rgba(0.36, 0.40, 0.48, 1.0),
+        text_disabled: UiColor.rgba(0.58, 0.62, 0.68, 1.0),
+        success: UiColor.rgba(0.14, 0.58, 0.36, 1.0),
+        danger: UiColor.rgba(0.80, 0.16, 0.20, 1.0),
+        radius_sm: 6.0,
+        radius_md: 10.0,
+        radius_lg: 14.0,
+        metrics,
+    }
+}

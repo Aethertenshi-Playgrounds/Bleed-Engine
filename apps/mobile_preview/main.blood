@@ -30,6 +30,7 @@ pub fn main() -> u8 {
         }
 
         let dl = exten.ui.UiDrawList.with_capacity(1024)
+        let a11y = exten.ui.A11yTree.with_capacity(32)
         let input = exten.input.InputState.new()
         let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
         let touch = exten.touch.TouchState.new()
@@ -37,6 +38,7 @@ pub fn main() -> u8 {
         let preset = exten.mobile_sim.DevicePreset.PixelPhone
         let landscape: bool = false
         let show_guides: bool = true
+        let font_scale: f32 = 1.0
 
         let tap_count: u64 = 0
         let long_press_count: u64 = 0
@@ -95,9 +97,10 @@ pub fn main() -> u8 {
             }
 
             // DevTools toolbar buttons (host coordinates)
-            let btn_dev = exten.ui.UiRect.new(18.0, 12.0, 290.0, 38.0)
-            let btn_ori = exten.ui.UiRect.new(320.0, 12.0, 250.0, 38.0)
-            let btn_saf = exten.ui.UiRect.new(582.0, 12.0, 220.0, 38.0)
+            let btn_dev = exten.ui.UiRect.new(18.0, 12.0, 270.0, 38.0)
+            let btn_ori = exten.ui.UiRect.new(300.0, 12.0, 220.0, 38.0)
+            let btn_saf = exten.ui.UiRect.new(532.0, 12.0, 200.0, 38.0)
+            let btn_fnt = exten.ui.UiRect.new(744.0, 12.0, 190.0, 38.0)
 
             if exten.ui.hit_test_button(btn_dev, ptr) {
                 preset = preset.next()
@@ -110,6 +113,14 @@ pub fn main() -> u8 {
                 scroll_spring.active = false
             } else if exten.ui.hit_test_button(btn_saf, ptr) {
                 show_guides = !show_guides
+            } else if exten.ui.hit_test_button(btn_fnt, ptr) {
+                font_scale = if font_scale < 1.1 {
+                    1.25
+                } else if font_scale < 1.4 {
+                    1.5
+                } else {
+                    1.0
+                }
             }
 
             let profile = exten.mobile_sim.DeviceProfile.from_preset(preset, landscape)
@@ -170,74 +181,102 @@ pub fn main() -> u8 {
                 scroll_y = scroll_spring.value
             }
 
-            // Paint host toolbar + simulated phone frame + mobile app UI.
-            dl.clear()
-            dl.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), 0.10, 0.11, 0.14, 1.0)
-            dl.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.5, host_w, 1.5), 0.24, 0.27, 0.34, 1.0)
+            // Paint host toolbar + simulated phone frame + mobile app UI (using theme tokens & UIPadding).
+            let theme = exten.ui.UiTheme.dark(exten.ui.UiMetrics { density: vp.scale, font_scale })
+            let m = theme.metrics
+            a11y.clear()
 
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_dev, "DEVICE: ${preset.label()}", 16.0, ptr)
+            dl.clear()
+            dl.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+            dl.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.5, host_w, 1.5), theme.border.r, theme.border.g, theme.border.b, 1.0)
+
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_dev, "DEVICE: ${preset.label()}", 15.0, ptr)
             let ori_lbl = if landscape { "ORIENT: LANDSCAPE" } else { "ORIENT: PORTRAIT" }
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_ori, ori_lbl, 16.0, ptr)
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_ori, ori_lbl, 15.0, ptr)
             let saf_lbl = if show_guides { "SAFE GUIDES: ON" } else { "SAFE GUIDES: OFF" }
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_saf, saf_lbl, 16.0, ptr)
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_saf, saf_lbl, 15.0, ptr)
+            let fnt_lbl = if font_scale < 1.1 { "FONT: 1.0x" } else if font_scale < 1.4 { "FONT: 1.25x" } else { "FONT: 1.5x" }
+            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_fnt, fnt_lbl, 15.0, ptr)
 
             exten.mobile_sim.draw_phone_bezel(mut dl, vp, profile)
 
             // Mobile app content inside `vp.screen`.
             let s = vp.scale
             exten.ui.draw_label(
-                mut dl, font_atlas, "BLEED MOBILE APP",
-                vp.phone_to_host_x(pad_x), vp.phone_to_host_y(top_y), 22.0 * s,
-                0.98, 0.45, 0.42, 1.0,
+                mut dl, font_atlas, "P0 #1: UIPadding",
+                vp.phone_to_host_x(pad_x), vp.phone_to_host_y(top_y), m.sp(20.0),
+                theme.accent_pressed.r, theme.accent_pressed.g, theme.accent_pressed.b, 1.0,
             )
+            a11y.push(exten.ui.A11yNode {
+                id: 1, role: .Text, label: "P0 #1: UIPadding",
+                bounds: vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y, content_w, 28.0)),
+                enabled: true, focused: false, checked: false,
+            })
 
-            // Touch-driven tap button (no hover highlight — mimics real touch screen).
-            let tap_host = vp.phone_to_host_rect(tap_btn_logical)
+            // Touch-driven tap button (enforces 48dp minimum target).
+            let tap_host = m.ensure_touch_rect(vp.phone_to_host_rect(tap_btn_logical))
             let tap_pressed = touch.is_down() && tap_btn_logical.contains(touch.x(), touch.y())
-            if tap_pressed {
-                exten.ui.draw_rounded_panel(mut dl, tap_host, 10.0 * s, 0.86, 0.26, 0.32, 1.0)
-            } else {
-                exten.ui.draw_rounded_panel(mut dl, tap_host, 10.0 * s, 0.72, 0.20, 0.27, 1.0)
-            }
-            exten.ui.draw_stroke(mut dl, tap_host, 10.0 * s, 1.5, 0.98, 0.56, 0.58, 0.85)
+            let btn_col = if tap_pressed { theme.accent_pressed } else { theme.accent }
+            exten.ui.draw_rounded_panel(mut dl, tap_host, m.dp(theme.radius_md), btn_col.r, btn_col.g, btn_col.b, 1.0)
+            exten.ui.draw_stroke(mut dl, tap_host, m.dp(theme.radius_md), 1.5, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 0.35)
             let tap_txt = "TAP ME ($tap_count)"
-            let tw = exten.font.measure_text(font_atlas, tap_txt, 18.0 * s)
+            let tap_sz = m.sp(16.0)
+            let tw = exten.font.measure_text(font_atlas, tap_txt, tap_sz)
             exten.ui.draw_label(
                 mut dl, font_atlas, tap_txt,
                 tap_host.x + (tap_host.w - tw) * 0.5,
-                tap_host.y + (tap_host.h - 18.0 * s) * 0.5,
-                18.0 * s, 1.0, 0.97, 0.98, 1.0,
+                tap_host.y + (tap_host.h - tap_sz) * 0.5,
+                tap_sz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
             )
+            a11y.push(exten.ui.A11yNode {
+                id: 2, role: .Button, label: tap_txt,
+                bounds: tap_host, enabled: true, focused: false, checked: false,
+            })
 
-            // Status card showing gesture & long-press counter.
-            let card1 = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 126.0 + scroll_y * 0.25, content_w, 96.0))
-            exten.ui.draw_rounded_panel(mut dl, card1, 10.0 * s, 0.14, 0.16, 0.22, 1.0)
-            exten.ui.draw_stroke(mut dl, card1, 10.0 * s, 1.2, 0.32, 0.38, 0.50, 0.90)
+            // UIPadding showcase: outer container with UIPadding.all(16dp)
+            let pad_outer = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 126.0 + scroll_y * 0.25, content_w, 128.0))
+            let pad_all_inner = exten.ui.UIPadding.all(16.0).apply(pad_outer, m)
+            exten.ui.draw_rounded_panel(mut dl, pad_outer, m.dp(theme.radius_md), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+            exten.ui.draw_stroke(mut dl, pad_outer, m.dp(theme.radius_md), 1.2, theme.border.r, theme.border.g, theme.border.b, 1.0)
+            exten.ui.draw_rounded_panel(mut dl, pad_all_inner, m.dp(theme.radius_sm), theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+            exten.ui.draw_label(
+                mut dl, font_atlas, "UIPadding.all(16dp)",
+                pad_all_inner.x + m.dp(8.0), pad_all_inner.y + m.dp(10.0), m.sp(14.0),
+                theme.success.r, theme.success.g, theme.success.b, 1.0,
+            )
             exten.ui.draw_label(
                 mut dl, font_atlas, "GESTURE: $last_gesture",
-                card1.x + 14.0 * s, card1.y + 18.0 * s, 16.0 * s,
-                0.76, 0.92, 0.80, 1.0,
+                pad_all_inner.x + m.dp(8.0), pad_all_inner.y + m.dp(36.0), m.sp(14.0),
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+            )
+            exten.ui.draw_label(
+                mut dl, font_atlas, "A11y nodes: ${a11y.len() + 1}",
+                pad_all_inner.x + m.dp(8.0), pad_all_inner.y + m.dp(62.0), m.sp(13.0),
+                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
+            )
+
+            // Asymmetric UIPadding.only showcase inside draggable area
+            let asym_outer = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 270.0 + scroll_y * 0.4, content_w, 108.0))
+            let asym_inner = exten.ui.UIPadding.only(10.0, 28.0, 18.0, 10.0).apply(asym_outer, m)
+            exten.ui.draw_rounded_panel(mut dl, asym_outer, m.dp(theme.radius_md), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+            exten.ui.draw_stroke(mut dl, asym_outer, m.dp(theme.radius_md), 1.2, theme.border.r, theme.border.g, theme.border.b, 0.90)
+            exten.ui.draw_rounded_panel(mut dl, asym_inner, m.dp(theme.radius_sm), theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+            exten.ui.draw_label(
+                mut dl, font_atlas, "only(10, 28, 18, 10)dp",
+                asym_inner.x + m.dp(8.0), asym_inner.y + m.dp(10.0), m.sp(14.0),
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
             )
             exten.ui.draw_label(
                 mut dl, font_atlas, "LONG PRESS: $long_press_count",
-                card1.x + 14.0 * s, card1.y + 52.0 * s, 16.0 * s,
-                0.72, 0.84, 0.98, 1.0,
+                asym_inner.x + m.dp(8.0), asym_inner.y + m.dp(36.0), m.sp(13.0),
+                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
             )
+            a11y.push(exten.ui.A11yNode {
+                id: 3, role: .Container, label: "UIPadding demo containers",
+                bounds: pad_outer, enabled: true, focused: false, checked: false,
+            })
 
-            // Draggable / flickable card hint.
-            let card2 = vp.phone_to_host_rect(exten.ui.UiRect.new(pad_x, top_y + 240.0 + scroll_y * 0.4, content_w, 84.0))
-            exten.ui.draw_rounded_panel(mut dl, card2, 10.0 * s, 0.12, 0.14, 0.19, 1.0)
-            exten.ui.draw_stroke(mut dl, card2, 10.0 * s, 1.2, 0.28, 0.32, 0.42, 0.85)
-            exten.ui.draw_label(
-                mut dl, font_atlas, "DRAG / FLICK AREA",
-                card2.x + 14.0 * s, card2.y + 18.0 * s, 16.0 * s,
-                0.92, 0.94, 0.98, 1.0,
-            )
-            exten.ui.draw_label(
-                mut dl, font_atlas, "Spring Y: ${scroll_y.to_i64()}",
-                card2.x + 14.0 * s, card2.y + 46.0 * s, 15.0 * s,
-                0.62, 0.68, 0.78, 1.0,
-            )
+            let _ = s
 
             exten.mobile_sim.draw_safe_area_overlay(mut dl, vp, profile, show_guides)
             exten.mobile_sim.draw_touch_cursor(mut dl, vp, touch, input.mouse.x, input.mouse.y)

@@ -1,0 +1,51 @@
+namespace exten.ui
+
+/// Density-independent inner spacing (`dp`) applied to any UI container.
+@derive(Copy)
+pub struct UIPadding {
+    pub top: f32
+    pub right: f32
+    pub bottom: f32
+    pub left: f32
+}
+
+pub fn UIPadding.zero() -> UIPadding {
+    UIPadding { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }
+}
+
+pub fn UIPadding.all(dp_val: f32) -> UIPadding {
+    UIPadding { top: dp_val, right: dp_val, bottom: dp_val, left: dp_val }
+}
+
+pub fn UIPadding.symmetric(vertical: f32, horizontal: f32) -> UIPadding {
+    UIPadding { top: vertical, right: horizontal, bottom: vertical, left: horizontal }
+}
+
+pub fn UIPadding.only(top: f32, right: f32, bottom: f32, left: f32) -> UIPadding {
+    UIPadding { top, right, bottom, left }
+}
+
+pub fn UIPadding.horizontal_px(p: UIPadding, metrics: UiMetrics) -> f32 {
+    metrics.dp(p.left + p.right)
+}
+
+pub fn UIPadding.vertical_px(p: UIPadding, metrics: UiMetrics) -> f32 {
+    metrics.dp(p.top + p.bottom)
+}
+
+/// Insets `outer` by this padding scaled to physical pixels via `metrics.dp`.
+/// Clamps resulting width and height to `>= 0.0`.
+pub fn UIPadding.apply(p: UIPadding, outer: UiRect, metrics: UiMetrics) -> UiRect {
+    let l = metrics.dp(p.left)
+    let r = metrics.dp(p.right)
+    let t = metrics.dp(p.top)
+    let b = metrics.dp(p.bottom)
+    let w = outer.w - l - r
+    let h = outer.h - t - b
+    UiRect {
+        x: outer.x + l,
+        y: outer.y + t,
+        w: if w < 0.0 { 0.0 } else { w },
+        h: if h < 0.0 { 0.0 } else { h },
+    }
+}

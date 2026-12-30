@@ -1,0 +1,53 @@
+namespace exten.ui
+
+/// Semantic accessibility role exposed to platform screen readers (e.g. Android TalkBack).
+@derive(Copy, Eq)
+pub enum A11yRole {
+    Container
+    Text
+    Button
+    Toggle
+    Checkbox
+    Radio
+    Slider
+    TextBox
+    Image
+    Modal
+    Toast
+}
+
+/// Single semantic node describing a UI widget for TalkBack / VoiceOver.
+pub struct A11yNode {
+    pub id: u64
+    pub role: A11yRole
+    pub label: str
+    pub bounds: UiRect
+    pub enabled: bool
+    pub focused: bool
+    pub checked: bool
+}
+
+/// Flat per-frame accessibility semantic tree exported to platform bridges.
+pub struct A11yTree {
+    pub nodes: Vec<A11yNode>
+}
+
+pub fn A11yTree.new() -> A11yTree {
+    A11yTree { nodes: [] }
+}
+
+pub fn A11yTree.with_capacity(cap: u64) -> A11yTree {
+    A11yTree { nodes: Vec.with_capacity(cap) }
+}
+
+pub fn A11yTree.clear(mut t: A11yTree) {
+    t.nodes.clear()
+}
+
+pub fn A11yTree.push(mut t: A11yTree, move node: A11yNode) {
+    t.nodes.push(move node)
+}
+
+pub fn A11yTree.len(t: A11yTree) -> u64 {
+    t.nodes.len()
+}

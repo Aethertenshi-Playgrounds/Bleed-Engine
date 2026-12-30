@@ -103,3 +103,57 @@ test "draw_glass_panel emits glass quad with radius and tint" {
     assert q.v0 == 1.0
     assert q.a == 0.55
 }
+
+test "ui metrics dp sp and 48dp minimum touch target" {
+    let m = UiMetrics { density: 2.0, font_scale: 1.5 }
+    assert m.dp(10.0) == 20.0
+    assert m.sp(10.0) == 30.0
+    assert m.min_touch_target() == 96.0
+
+    let small = UiRect.new(100.0, 100.0, 24.0, 24.0)
+    let expanded = m.ensure_touch_rect(small)
+    assert expanded.w == 96.0
+    assert expanded.h == 96.0
+    assert expanded.x == 64.0
+    assert expanded.y == 64.0
+}
+
+test "ui padding applies density-scaled insets and clamps to zero" {
+    let m = UiMetrics { density: 2.0, font_scale: 1.0 }
+    let outer = UiRect.new(10.0, 20.0, 200.0, 100.0)
+
+    let p_all = UIPadding.all(8.0)
+    let r1 = p_all.apply(outer, m)
+    assert r1.x == 26.0
+    assert r1.y == 36.0
+    assert r1.w == 168.0
+    assert r1.h == 68.0
+
+    let p_sym = UIPadding.symmetric(5.0, 10.0)
+    let r2 = p_sym.apply(outer, m)
+    assert r2.x == 30.0
+    assert r2.y == 30.0
+    assert r2.w == 160.0
+    assert r2.h == 80.0
+
+    let huge = UIPadding.only(40.0, 60.0, 40.0, 60.0)
+    let r3 = huge.apply(outer, m)
+    assert r3.w == 0.0
+    assert r3.h == 0.0
+}
+
+test "a11y tree stores and clears semantic nodes" {
+    let tree = A11yTree.with_capacity(4)
+    tree.push(A11yNode {
+        id: 1,
+        role: .Button,
+        label: "Submit",
+        bounds: UiRect.new(0.0, 0.0, 96.0, 48.0),
+        enabled: true,
+        focused: false,
+        checked: false,
+    })
+    assert tree.len() == 1
+    tree.clear()
+    assert tree.len() == 0
+}
