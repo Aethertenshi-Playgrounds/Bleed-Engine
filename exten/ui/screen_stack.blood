@@ -1,0 +1,319 @@
+namespace exten.ui
+
+/// Outcome of a back-button or back-gesture pop request.
+@derive(Copy, Eq)
+pub enum BackAction {
+    Popped
+    AtRoot
+}
+
+/// Active transition state for overlapping `ScreenStack` navigation.
+@derive(Copy, Eq)
+pub enum ScreenTransitionKind {
+    Idle
+    Pushing
+    Popping
+    SwipingBack
+}
+
+/// Resolved two-layer transform and scrim parameters for rendering overlapping screens.
+@derive(Copy)
+pub struct StackTransition {
+    pub kind: ScreenTransitionKind
+    pub has_under: bool
+    pub under_id: u32
+    pub under_offset_x: f32
+    pub over_id: u32
+    pub over_offset_x: f32
+    pub scrim_alpha: f32
+}
+
+/// Single route entry on a `ScreenStack`.
+pub struct ScreenEntry {
+    pub id: u32
+    pub title: str
+}
+
+/// Live predictive edge-swipe back gesture tracking state.
+@derive(Copy)
+pub struct BackGestureState {
+    pub active: bool
+    pub progress: f32
+    pub edge_width_dp: f32
+    pub commit_threshold: f32
+}
+
+pub fn BackGestureState.idle() -> BackGestureState {
+    BackGestureState {
+        active: false,
+        progress: 0.0,
+        edge_width_dp: 28.0,
+        commit_threshold: 0.35,
+    }
+}
+
+/// Push/pop navigation stack with Android back button, predictive left-edge back gesture,
+/// and two-layer overlapping slide transitions.
+pub struct ScreenStack {
+    pub entries: Vec<ScreenEntry>
+    pub back_gesture: BackGestureState
+    pub transition_t: f32
+    priv kind: ScreenTransitionKind
+    priv start_p: f32
+    priv exiting_id: u32
+    priv exiting_title: str
+    priv exiting_depth: u64
+}
+
+pub fn ScreenStack.new(root_id: u32, move root_title: str) -> ScreenStack {
+    let entries: Vec<ScreenEntry> = Vec.with_capacity(8)
+    entries.push(ScreenEntry { id: root_id, title: move root_title })
+    ScreenStack {
+        entries: move entries,
+        back_gesture: BackGestureState.idle(),
+        transition_t: 1.0,
+        kind: .Idle,
+        start_p: 0.0,
+        exiting_id: 0,
+        exiting_title: "",
+        exiting_depth: 0,
+    }
+}
+
+pub fn ScreenStack.depth(ss: ScreenStack) -> u64 {
+    ss.entries.len()
+}
+
+pub fn ScreenStack.can_pop(ss: ScreenStack) -> bool {
+    ss.entries.len() > 1
+}
+
+pub fn ScreenStack.current_id(ss: ScreenStack) -> u32 {
+    let n = ss.entries.len()
+    if n == 0 { 0 } else { ss.entries[n - 1].id }
+}
+
+pub fn ScreenStack.previous_id(ss: ScreenStack) -> u32 {
+    let n = ss.entries.len()
+    if n <= 1 { 0 } else { ss.entries[n - 2].id }
+}
+
+pub fn ScreenStack.current_title(ss: ScreenStack) -> str {
+    let n = ss.entries.len()
+    if n == 0 { "" } else { ss.entries[n - 1].title.clone() }
+}
+
+pub fn ScreenStack.previous_title(ss: ScreenStack) -> str {
+    let n = ss.entries.len()
+    if n <= 1 { "" } else { ss.entries[n - 2].title.clone() }
+}
+
+/// Title of the lower (overlapping background) layer during a transition or swipe.
+pub fn ScreenStack.under_title(ss: ScreenStack) -> str {
+    if ss.kind is .Popping {
+        ss.current_title()
+    } else {
+        ss.previous_title()
+    }
+}
+
+/// Title of the upper (foreground) layer.
+pub fn ScreenStack.over_title(ss: ScreenStack) -> str {
+    if ss.kind is .Popping {
+        ss.exiting_title.clone()
+    } else {
+        ss.current_title()
+    }
+}
+
+/// Stack depth of the lower layer.
+pub fn ScreenStack.under_depth(ss: ScreenStack) -> u64 {
+    if ss.kind is .Popping {
+        ss.depth()
+    } else {
+        let d = ss.depth()
+        if d > 1 { d - 1 } else { 1 }
+    }
+}
+
+/// Stack depth of the upper layer.
+pub fn ScreenStack.over_depth(ss: ScreenStack) -> u64 {
+    if ss.kind is .Popping {
+        ss.exiting_depth
+    } else {
+        ss.depth()
+    }
+}
+
+/// Pushes a new route onto the stack and slides it in from the right over the previous screen.
+pub fn ScreenStack.push(mut ss: ScreenStack, id: u32, move title: str) {
+    ss.entries.push(ScreenEntry { id, title: move title })
+    ss.kind = .Pushing
+    ss.transition_t = 0.0
+    ss.start_p = 0.0
+    ss.exiting_title = ""
+    ss.back_gesture.active = false
+    ss.back_gesture.progress = 0.0
+}
+
+priv fn pop_from_progress(mut ss: ScreenStack, start_p: f32) -> BackAction {
+    let n = ss.entries.len()
+    if n <= 1 {
+        return .AtRoot
+    }
+    try {
+        let popped = ss.entries.pop()?
+        ss.exiting_id = popped.id
+        ss.exiting_title = move popped.title
+        ss.exiting_depth = n
+        ss.kind = .Popping
+        ss.transition_t = 0.0
+        ss.start_p = start_p
+        .Popped
+    } catch {
+        NotFound => .AtRoot
+    }
+}
+
+/// Pops the top route and slides it off to the right revealing the lower screen underneath.
+pub fn ScreenStack.pop(mut ss: ScreenStack) -> BackAction {
+    pop_from_progress(mut ss, 0.0)
+}
+
+/// Handles the Android hardware/system back button.
+pub fn ScreenStack.handle_back_button(mut ss: ScreenStack) -> BackAction {
+    ss.pop()
+}
+
+/// Begins a predictive left-edge back gesture when `can_pop()` and `touch_x` is in the edge zone.
+pub fn ScreenStack.begin_back_gesture(
+    mut ss: ScreenStack,
+    touch_x: f32,
+    viewport: UiRect,
+    metrics: UiMetrics,
+) -> bool {
+    if !ss.can_pop() {
+        return false
+    }
+    let edge_px = metrics.dp(ss.back_gesture.edge_width_dp)
+    if touch_x >= viewport.x && touch_x <= viewport.x + edge_px {
+        ss.back_gesture.active = true
+        ss.back_gesture.progress = 0.0
+        ss.kind = .SwipingBack
+        return true
+    }
+    false
+}
+
+/// Updates predictive back gesture progress in `[0.0, 1.0]` from horizontal drag distance.
+pub fn ScreenStack.update_back_gesture(mut ss: ScreenStack, total_dx: f32, viewport_w: f32) {
+    if !ss.back_gesture.active || viewport_w <= 0.0 {
+        return
+    }
+    let p = total_dx / viewport_w
+    ss.back_gesture.progress = if p < 0.0 { 0.0 } else if p > 1.0 { 1.0 } else { p }
+}
+
+/// Ends the predictive back gesture: commits pop smoothly if past threshold, else glides back.
+pub fn ScreenStack.end_back_gesture(mut ss: ScreenStack) -> BackAction {
+    if !ss.back_gesture.active {
+        return .AtRoot
+    }
+    let p = ss.back_gesture.progress
+    let commit = p >= ss.back_gesture.commit_threshold
+    ss.back_gesture.active = false
+    ss.back_gesture.progress = 0.0
+    if commit {
+        pop_from_progress(mut ss, p)
+    } else if p > 0.001 {
+        ss.kind = .Pushing
+        ss.transition_t = 0.0
+        ss.start_p = 1.0 - p
+        .AtRoot
+    } else {
+        ss.kind = .Idle
+        .AtRoot
+    }
+}
+
+/// Advances push/pop slide transition; returns `true` while still animating.
+pub fn ScreenStack.tick(mut ss: ScreenStack, dt: f32) -> bool {
+    if ss.kind is .Idle || ss.kind is .SwipingBack {
+        return ss.back_gesture.active
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    ss.transition_t += step * 2.5
+    if ss.transition_t >= 1.0 {
+        ss.transition_t = 1.0
+        ss.kind = .Idle
+        ss.exiting_title = ""
+        return false
+    }
+    true
+}
+
+pub fn ScreenStack.is_active(ss: ScreenStack) -> bool {
+    ss.back_gesture.active || !(ss.kind is .Idle)
+}
+
+/// Resolves both under and over layer horizontal offsets and scrim alpha for the current frame.
+pub fn ScreenStack.transition_frame(ss: ScreenStack, viewport_w: f32) -> StackTransition {
+    let cur = ss.current_id()
+    let prev = ss.previous_id()
+    let inv = 1.0 - ss.transition_t
+    let inv2 = inv * inv
+    let ease = 1.0 - inv2 * inv2
+
+    match ss.kind {
+        .SwipingBack => {
+            let p = ss.back_gesture.progress
+            StackTransition {
+                kind: .SwipingBack,
+                has_under: ss.entries.len() > 1,
+                under_id: prev,
+                under_offset_x: 0.0,
+                over_id: cur,
+                over_offset_x: p * viewport_w,
+                scrim_alpha: (1.0 - p) * 0.45,
+            }
+        }
+        .Pushing => {
+            let p = ss.start_p + (1.0 - ss.start_p) * ease
+            StackTransition {
+                kind: .Pushing,
+                has_under: ss.entries.len() > 1,
+                under_id: prev,
+                under_offset_x: 0.0,
+                over_id: cur,
+                over_offset_x: (1.0 - p) * viewport_w,
+                scrim_alpha: p * 0.45,
+            }
+        }
+        .Popping => {
+            let p = ss.start_p + (1.0 - ss.start_p) * ease
+            StackTransition {
+                kind: .Popping,
+                has_under: true,
+                under_id: cur,
+                under_offset_x: 0.0,
+                over_id: ss.exiting_id,
+                over_offset_x: p * viewport_w,
+                scrim_alpha: (1.0 - p) * 0.45,
+            }
+        }
+        .Idle => StackTransition {
+            kind: .Idle,
+            has_under: false,
+            under_id: cur,
+            under_offset_x: 0.0,
+            over_id: cur,
+            over_offset_x: 0.0,
+            scrim_alpha: 0.0,
+        }
+    }
+}
+
+/// Horizontal slide offset in pixels for the foreground screen.
+pub fn ScreenStack.slide_offset_x(ss: ScreenStack, viewport_w: f32) -> f32 {
+    ss.transition_frame(viewport_w).over_offset_x
+}

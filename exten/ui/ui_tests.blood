@@ -397,3 +397,94 @@ test "draw_image_button variants focused ring disabled tint and a11y" {
     assert !tree.nodes[0].enabled
     assert !tree.nodes[0].focused
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_screen_step(sr: ScreenRoot, mut ss: ScreenStack) -> UiRect {
+    let _ = ss.tick(0.016)
+    sr.safe_rect()
+}
+
+test "screen root computes safe_rect status nav and keyboard resize" {
+    let m = UiMetrics { density: 2.0, font_scale: 1.0 }
+    let vp = UiRect.new(0.0, 0.0, 800.0, 1600.0)
+    let closed = ScreenRoot.new(vp, ScreenInsets.new(32.0, 0.0, 24.0, 0.0, 0.0), m)
+    assert !closed.keyboard_visible()
+    let sr_closed = closed.safe_rect()
+    assert sr_closed.y == 64.0
+    assert sr_closed.h == 1600.0 - 64.0 - 48.0
+    assert closed.status_bar_rect().h == 64.0
+    assert closed.nav_bar_rect().h == 48.0
+    assert closed.keyboard_rect().h == 0.0
+
+    let open = ScreenRoot.new(vp, ScreenInsets.new(32.0, 0.0, 24.0, 0.0, 240.0), m)
+    assert open.keyboard_visible()
+    let sr_open = open.safe_rect()
+    assert sr_open.h == 1600.0 - 64.0 - 480.0
+    assert open.keyboard_rect().h == 480.0
+    assert open.keyboard_rect().y == 1120.0
+
+    let padded = open.content_rect(UIPadding.all(16.0))
+    assert padded.x == 32.0
+    assert padded.y == 96.0
+}
+
+test "screen stack push pop back button and predictive edge back gesture" {
+    let m = UiMetrics.default()
+    let vp = UiRect.new(10.0, 0.0, 400.0, 800.0)
+    let stack = ScreenStack.new(0, move "Home")
+
+    assert stack.depth() == 1
+    assert !stack.can_pop()
+    assert stack.current_id() == 0
+    assert stack.handle_back_button() is .AtRoot
+
+    stack.push(1, move "Display")
+    assert stack.depth() == 2
+    assert stack.can_pop()
+    assert stack.current_id() == 1
+    assert stack.is_active()
+
+    let tr_push = stack.transition_frame(vp.w)
+    assert tr_push.kind is .Pushing
+    assert tr_push.has_under
+    assert tr_push.under_id == 0
+    assert tr_push.over_id == 1
+    assert tr_push.over_offset_x > 0.0
+
+    // Touch outside left 28dp edge does not start back gesture.
+    assert !stack.begin_back_gesture(120.0, vp, m)
+    // Touch inside edge starts gesture; releasing below threshold cancels.
+    assert stack.begin_back_gesture(20.0, vp, m)
+    stack.update_back_gesture(80.0, vp.w)
+    let tr_swipe = stack.transition_frame(vp.w)
+    assert tr_swipe.has_under
+    assert tr_swipe.over_offset_x > 0.0
+    assert tr_swipe.under_offset_x == 0.0
+    assert tr_swipe.scrim_alpha > 0.0
+    assert stack.end_back_gesture() is .AtRoot
+    assert stack.depth() == 2
+
+    // Releasing past threshold commits pop and keeps exiting screen sliding off right.
+    assert stack.begin_back_gesture(15.0, vp, m)
+    stack.update_back_gesture(180.0, vp.w)
+    assert stack.end_back_gesture() is .Popped
+    assert stack.depth() == 1
+    assert stack.current_id() == 0
+
+    let tr_pop = stack.transition_frame(vp.w)
+    assert tr_pop.kind is .Popping
+    assert tr_pop.has_under
+    assert tr_pop.under_id == 0
+    assert tr_pop.over_id == 1
+    assert tr_pop.over_offset_x > 0.0
+
+    for _ in 0..40 {
+        let _ = stack.tick(0.016)
+    }
+    let tr_done = stack.transition_frame(vp.w)
+    assert tr_done.kind is .Idle
+    assert !tr_done.has_under
+
+    let sr = ScreenRoot.new(vp, ScreenInsets.zero(), m)
+    let _ = run_zero_alloc_screen_step(sr, mut stack)
+}

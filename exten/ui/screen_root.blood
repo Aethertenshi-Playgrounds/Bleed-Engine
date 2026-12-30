@@ -1,0 +1,109 @@
+namespace exten.ui
+
+/// System window insets (status bar, navigation bar, cutouts, and soft keyboard) in `dp`.
+@derive(Copy)
+pub struct ScreenInsets {
+    pub top_dp: f32
+    pub right_dp: f32
+    pub bottom_dp: f32
+    pub left_dp: f32
+    pub keyboard_dp: f32
+}
+
+pub fn ScreenInsets.zero() -> ScreenInsets {
+    ScreenInsets {
+        top_dp: 0.0,
+        right_dp: 0.0,
+        bottom_dp: 0.0,
+        left_dp: 0.0,
+        keyboard_dp: 0.0,
+    }
+}
+
+pub fn ScreenInsets.new(
+    top_dp: f32,
+    right_dp: f32,
+    bottom_dp: f32,
+    left_dp: f32,
+    keyboard_dp: f32,
+) -> ScreenInsets {
+    ScreenInsets {
+        top_dp: if top_dp > 0.0 { top_dp } else { 0.0 },
+        right_dp: if right_dp > 0.0 { right_dp } else { 0.0 },
+        bottom_dp: if bottom_dp > 0.0 { bottom_dp } else { 0.0 },
+        left_dp: if left_dp > 0.0 { left_dp } else { 0.0 },
+        keyboard_dp: if keyboard_dp > 0.0 { keyboard_dp } else { 0.0 },
+    }
+}
+
+/// Root viewport container applying safe-area insets, status/navigation bars, and keyboard resize.
+@derive(Copy)
+pub struct ScreenRoot {
+    pub viewport: UiRect
+    pub insets: ScreenInsets
+    pub metrics: UiMetrics
+}
+
+pub fn ScreenRoot.new(viewport: UiRect, insets: ScreenInsets, metrics: UiMetrics) -> ScreenRoot {
+    ScreenRoot { viewport, insets, metrics }
+}
+
+/// Effective bottom inset in pixels: the larger of navigation bar and soft keyboard height.
+pub fn ScreenRoot.effective_bottom_px(sr: ScreenRoot) -> f32 {
+    let nav_px = sr.metrics.dp(sr.insets.bottom_dp)
+    let kb_px = sr.metrics.dp(sr.insets.keyboard_dp)
+    if kb_px > nav_px { kb_px } else { nav_px }
+}
+
+pub fn ScreenRoot.status_bar_rect(sr: ScreenRoot) -> UiRect {
+    let h = sr.metrics.dp(sr.insets.top_dp)
+    UiRect.new(sr.viewport.x, sr.viewport.y, sr.viewport.w, if h > 0.0 { h } else { 0.0 })
+}
+
+pub fn ScreenRoot.nav_bar_rect(sr: ScreenRoot) -> UiRect {
+    let h = sr.metrics.dp(sr.insets.bottom_dp)
+    let clamped_h = if h > 0.0 { h } else { 0.0 }
+    UiRect.new(sr.viewport.x, sr.viewport.y + sr.viewport.h - clamped_h, sr.viewport.w, clamped_h)
+}
+
+pub fn ScreenRoot.keyboard_rect(sr: ScreenRoot) -> UiRect {
+    let h = sr.metrics.dp(sr.insets.keyboard_dp)
+    let clamped_h = if h > 0.0 { h } else { 0.0 }
+    UiRect.new(sr.viewport.x, sr.viewport.y + sr.viewport.h - clamped_h, sr.viewport.w, clamped_h)
+}
+
+/// Viewport inset by system safe areas and the active soft keyboard height.
+pub fn ScreenRoot.safe_rect(sr: ScreenRoot) -> UiRect {
+    let left_px = sr.metrics.dp(sr.insets.left_dp)
+    let top_px = sr.metrics.dp(sr.insets.top_dp)
+    let right_px = sr.metrics.dp(sr.insets.right_dp)
+    let bottom_px = sr.effective_bottom_px()
+    let nw = sr.viewport.w - left_px - right_px
+    let nh = sr.viewport.h - top_px - bottom_px
+    UiRect.new(
+        sr.viewport.x + left_px,
+        sr.viewport.y + top_px,
+        if nw > 0.0 { nw } else { 0.0 },
+        if nh > 0.0 { nh } else { 0.0 },
+    )
+}
+
+pub fn ScreenRoot.content_rect(sr: ScreenRoot, padding: UIPadding) -> UiRect {
+    padding.apply(sr.safe_rect(), sr.metrics)
+}
+
+pub fn ScreenRoot.keyboard_visible(sr: ScreenRoot) -> bool {
+    sr.insets.keyboard_dp > 0.5
+}
+
+/// Draws flat status bar and navigation bar fills matching `theme.bg`.
+pub fn draw_screen_root_bars(mut dl: UiDrawList, sr: ScreenRoot, theme: UiTheme) {
+    let status = sr.status_bar_rect()
+    if status.h > 0.0 {
+        dl.push_rect(status, theme.bg.r, theme.bg.g, theme.bg.b, theme.bg.a)
+    }
+    let nav = sr.nav_bar_rect()
+    if nav.h > 0.0 {
+        dl.push_rect(nav, theme.bg.r, theme.bg.g, theme.bg.b, theme.bg.a)
+    }
+}
