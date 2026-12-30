@@ -102,6 +102,12 @@ test "draw_glass_panel emits glass quad with radius and tint" {
     assert q.u0 == 14.0
     assert q.v0 == 1.0
     assert q.a == 0.55
+
+    dl.clear()
+    draw_backdrop_blur(mut dl, UiRect.new(0.0, 0.0, 400.0, 800.0), 1.5, 0.0, 0.0, 0.0, 0.4)
+    assert dl.len() == 1
+    assert dl.quads[0].kind == core.UI_QUAD_GLASS
+    assert dl.quads[0].v0 == 0.98
 }
 
 test "ui metrics dp sp and 48dp minimum touch target" {
@@ -461,6 +467,7 @@ test "screen stack push pop back button and predictive edge back gesture" {
     assert tr_swipe.over_offset_x > 0.0
     assert tr_swipe.under_offset_x == 0.0
     assert tr_swipe.scrim_alpha > 0.0
+    assert tr_swipe.blur_alpha > 0.0
     assert stack.end_back_gesture() is .AtRoot
     assert stack.depth() == 2
 
@@ -484,6 +491,7 @@ test "screen stack push pop back button and predictive edge back gesture" {
     let tr_done = stack.transition_frame(vp.w)
     assert tr_done.kind is .Idle
     assert !tr_done.has_under
+    assert tr_done.blur_alpha == 0.0
 
     let sr = ScreenRoot.new(vp, ScreenInsets.zero(), m)
     let _ = run_zero_alloc_screen_step(sr, mut stack)

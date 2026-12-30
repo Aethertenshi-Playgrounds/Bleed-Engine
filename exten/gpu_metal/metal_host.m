@@ -230,6 +230,9 @@ static const char *kBleedShaderSource =
     "        float2 suv = in.position.xy / max(in.viewport, float2(1.0));\n"
     "        float3 bg = backdrop.sample(samp, suv).rgb;\n"
     "        float3 rgb = mix(bg, in.color.rgb, in.color.a);\n"
+    "        if (in.stroke_w < 0.999) {\n"
+    "            return float4(rgb, clamp(in.stroke_w, 0.0, 1.0) * edge_a * clip_a);\n"
+    "        }\n"
     "        float top_fade = clamp(1.0 - (in.local_px.y / max(in.size.y, 1.0)) * 1.4, 0.0, 1.0);\n"
     "        float rim = smoothstep(-2.0, 0.0, d) * (0.35 + 0.65 * top_fade);\n"
     "        rgb += float3(0.22) * rim;\n"
@@ -1135,6 +1138,7 @@ void bleed_metal_bake_2d_backdrop(uint32_t slot, float r, float g, float b) {
         rpd.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, 1.0);
         id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
         BleedUiUniforms uni = fill_ui_uniforms((float)ds.width, (float)ds.height);
+        uni.clip_radius = 0.0f;
         [enc setRenderPipelineState:g_ui_2d_pipeline];
         [enc setCullMode:MTLCullModeNone];
         [enc setVertexBuffer:buf offset:0 atIndex:0];
@@ -1142,6 +1146,7 @@ void bleed_metal_bake_2d_backdrop(uint32_t slot, float r, float g, float b) {
         [enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [enc setFragmentTexture:g_ui_atlas atIndex:0];
         [enc setFragmentTexture:g_backdrop_fallback atIndex:1];
+        [enc setFragmentTexture:current_ui_image_tex() atIndex:2];
         [enc setFragmentSamplerState:g_ui_sampler atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
         [enc endEncoding];

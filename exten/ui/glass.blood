@@ -17,3 +17,28 @@ pub fn draw_glass_panel(
         tint_r, tint_g, tint_b, tint_a,
     ))
 }
+
+/// Draws a rimless crossfading cached backdrop blur overlay (e.g. for `ScreenStack` transitions).
+/// `blur_alpha` is clamped to `<= 0.98` so the shader uses the rimless blend path.
+pub fn draw_backdrop_blur(
+    mut dl: UiDrawList,
+    rect: UiRect,
+    blur_alpha: f32,
+    dim_r: f32,
+    dim_g: f32,
+    dim_b: f32,
+    dim_a: f32,
+) {
+    let clamped = if blur_alpha < 0.0 {
+        0.0
+    } else if blur_alpha > 0.98 {
+        0.98
+    } else {
+        blur_alpha
+    }
+    dl.push_quad(core.UiQuad.glass(
+        rect.x, rect.y, rect.w, rect.h,
+        0.0, clamped,
+        dim_r, dim_g, dim_b, dim_a,
+    ))
+}

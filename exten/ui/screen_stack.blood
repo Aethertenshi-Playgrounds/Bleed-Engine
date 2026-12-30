@@ -26,6 +26,7 @@ pub struct StackTransition {
     pub over_id: u32
     pub over_offset_x: f32
     pub scrim_alpha: f32
+    pub blur_alpha: f32
 }
 
 /// Single route entry on a `ScreenStack`.
@@ -275,6 +276,7 @@ pub fn ScreenStack.transition_frame(ss: ScreenStack, viewport_w: f32) -> StackTr
                 over_id: cur,
                 over_offset_x: p * viewport_w,
                 scrim_alpha: (1.0 - p) * 0.45,
+                blur_alpha: (1.0 - p) * 0.92,
             }
         }
         .Pushing => {
@@ -287,6 +289,7 @@ pub fn ScreenStack.transition_frame(ss: ScreenStack, viewport_w: f32) -> StackTr
                 over_id: cur,
                 over_offset_x: (1.0 - p) * viewport_w,
                 scrim_alpha: p * 0.45,
+                blur_alpha: p * 0.92,
             }
         }
         .Popping => {
@@ -299,6 +302,7 @@ pub fn ScreenStack.transition_frame(ss: ScreenStack, viewport_w: f32) -> StackTr
                 over_id: ss.exiting_id,
                 over_offset_x: p * viewport_w,
                 scrim_alpha: (1.0 - p) * 0.45,
+                blur_alpha: (1.0 - p) * 0.92,
             }
         }
         .Idle => StackTransition {
@@ -309,6 +313,7 @@ pub fn ScreenStack.transition_frame(ss: ScreenStack, viewport_w: f32) -> StackTr
             over_id: cur,
             over_offset_x: 0.0,
             scrim_alpha: 0.0,
+            blur_alpha: 0.0,
         }
     }
 }
