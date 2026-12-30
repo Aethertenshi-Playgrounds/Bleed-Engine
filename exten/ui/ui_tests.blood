@@ -345,3 +345,55 @@ test "draw_image_label emits image quad when ready and placeholder when loading"
     assert dl.quads[0].kind == core.UI_QUAD_IMAGE
     assert dl.quads[0].pad0 == 1000
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_image_button(mut dl: UiDrawList, bounds: UiRect, img: ImageHandle, theme: UiTheme) {
+    dl.clear()
+    draw_image_button(mut dl, bounds, img, ImageButtonStyle.primary(), .Normal, theme)
+}
+
+test "image button enforces 48dp touch target and hit test" {
+    let m = UiMetrics { density: 2.0, font_scale: 1.0 }
+    let small = UiRect.new(100.0, 100.0, 32.0, 32.0)
+    let touch = image_button_touch_rect(small, m)
+    assert touch.w == 96.0 && touch.h == 96.0
+    assert hit_test_image_button(small, 72.0, 72.0, m)
+    assert !hit_test_image_button(small, 10.0, 10.0, m)
+}
+
+test "draw_image_button variants focused ring disabled tint and a11y" {
+    let theme = UiTheme.dark(UiMetrics.default())
+    let dl = UiDrawList.with_capacity(8)
+    let bounds = UiRect.new(0.0, 0.0, 48.0, 48.0)
+    let icon = ImageHandle.ready(1, 128, 128)
+
+    // Primary normal: solid bg + image quad (no stroke).
+    run_zero_alloc_image_button(mut dl, bounds, icon, theme)
+    assert dl.len() == 2
+    assert dl.quads[0].kind == core.UI_QUAD_SOLID
+    assert dl.quads[1].kind == core.UI_QUAD_IMAGE
+
+    // Ghost normal: transparent bg -> only image quad.
+    dl.clear()
+    draw_image_button(mut dl, bounds, icon, ImageButtonStyle.ghost(), .Normal, theme)
+    assert dl.len() == 1
+    assert dl.quads[0].kind == core.UI_QUAD_IMAGE
+
+    // Secondary focused: bg + focus stroke + image quad.
+    dl.clear()
+    draw_image_button(mut dl, bounds, icon, ImageButtonStyle.secondary(), .Focused, theme)
+    assert dl.len() == 3
+    assert dl.quads[1].kind == core.UI_QUAD_STROKE
+    assert dl.quads[2].kind == core.UI_QUAD_IMAGE
+
+    // Disabled uses text_disabled tint.
+    dl.clear()
+    draw_image_button(mut dl, bounds, icon, ImageButtonStyle.primary(), .Disabled, theme)
+    assert (dl.quads[1].r - theme.text_disabled.r).abs() < 0.001
+
+    let tree = A11yTree.with_capacity(4)
+    push_image_button_a11y(mut tree, 42, "Toggle filter", bounds, .Disabled, theme.metrics)
+    assert tree.len() == 1
+    assert !tree.nodes[0].enabled
+    assert !tree.nodes[0].focused
+}

@@ -1,0 +1,139 @@
+namespace exten.ui
+
+/// Interactive visual state for an `ImageButton`.
+@derive(Copy)
+pub enum ImageButtonState {
+    Normal
+    Pressed
+    Focused
+    Disabled
+}
+
+/// Visual fill variant for an `ImageButton` following `skills/bleed-ui/SKILL.md`.
+@derive(Copy)
+pub enum ImageButtonVariant {
+    Primary
+    Secondary
+    Ghost
+}
+
+/// Styling parameters for an `ImageButton` (variant, corner radius, icon inset, scale mode).
+@derive(Copy)
+pub struct ImageButtonStyle {
+    pub variant: ImageButtonVariant
+    pub corner: UICorner
+    pub icon_inset_dp: f32
+    pub scale_mode: ImageScaleMode
+}
+
+pub fn ImageButtonStyle.primary() -> ImageButtonStyle {
+    ImageButtonStyle {
+        variant: .Primary,
+        corner: UICorner.dp(10.0),
+        icon_inset_dp: 10.0,
+        scale_mode: .Fit,
+    }
+}
+
+pub fn ImageButtonStyle.secondary() -> ImageButtonStyle {
+    ImageButtonStyle {
+        variant: .Secondary,
+        corner: UICorner.dp(10.0),
+        icon_inset_dp: 10.0,
+        scale_mode: .Fit,
+    }
+}
+
+pub fn ImageButtonStyle.ghost() -> ImageButtonStyle {
+    ImageButtonStyle {
+        variant: .Ghost,
+        corner: UICorner.dp(10.0),
+        icon_inset_dp: 10.0,
+        scale_mode: .Fit,
+    }
+}
+
+/// Returns the accessible touch target rect expanded to at least `48x48 dp`.
+pub fn image_button_touch_rect(bounds: UiRect, metrics: UiMetrics) -> UiRect {
+    metrics.ensure_touch_rect(bounds)
+}
+
+/// Hit-tests `(x, y)` against the expanded `>= 48x48 dp` touch target of an `ImageButton`.
+pub fn hit_test_image_button(bounds: UiRect, x: f32, y: f32, metrics: UiMetrics) -> bool {
+    metrics.ensure_touch_rect(bounds).contains(x, y)
+}
+
+/// Draws a flat icon button with normal, pressed, focused, and disabled states.
+/// Uses no strokes on normal/pressed/disabled buttons; emits a 1.5px accent ring only when focused.
+pub fn draw_image_button(
+    mut dl: UiDrawList,
+    bounds: UiRect,
+    img: ImageHandle,
+    style: ImageButtonStyle,
+    state: ImageButtonState,
+    theme: UiTheme,
+) {
+    let rad = style.corner.radius_px(theme.metrics)
+
+    match style.variant {
+        .Primary => {
+            let bg = match state {
+                .Disabled => theme.surface_alt
+                .Pressed => theme.accent_pressed
+                .Normal => theme.accent
+                .Focused => theme.accent
+            }
+            draw_rounded_panel(mut dl, bounds, rad, bg.r, bg.g, bg.b, bg.a)
+        }
+        .Secondary => {
+            let bg = match state {
+                .Disabled => theme.surface
+                .Pressed => UiColor.rgba(0.180, 0.180, 0.200, 1.0)
+                .Normal => theme.surface_alt
+                .Focused => theme.surface_alt
+            }
+            draw_rounded_panel(mut dl, bounds, rad, bg.r, bg.g, bg.b, bg.a)
+        }
+        .Ghost => {
+            if state is .Pressed || state is .Focused {
+                draw_rounded_panel(
+                    mut dl, bounds, rad,
+                    theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, theme.surface_alt.a,
+                )
+            }
+        }
+    }
+
+    if state is .Focused {
+        draw_stroke(mut dl, bounds, rad, 1.5, theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+    }
+
+    let icon_tint = if state is .Disabled {
+        theme.text_disabled
+    } else {
+        theme.text_primary
+    }
+    let inset_dp = if state is .Pressed { style.icon_inset_dp + 1.5 } else { style.icon_inset_dp }
+    let icon_rect = UIPadding.all(inset_dp).apply(bounds, theme.metrics)
+    draw_image_label(mut dl, icon_rect, img, style.scale_mode, UICorner.none(), icon_tint, theme)
+}
+
+/// Emits an accessibility node for an `ImageButton` with expanded `>= 48dp` bounds.
+pub fn push_image_button_a11y(
+    mut tree: A11yTree,
+    id: u64,
+    label: str,
+    bounds: UiRect,
+    state: ImageButtonState,
+    metrics: UiMetrics,
+) {
+    tree.push(A11yNode {
+        id,
+        role: .Button,
+        label: label.clone(),
+        bounds: metrics.ensure_touch_rect(bounds),
+        enabled: !(state is .Disabled),
+        focused: state is .Focused,
+        checked: false,
+    })
+}
