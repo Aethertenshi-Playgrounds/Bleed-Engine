@@ -1,0 +1,13 @@
+namespace exten.light
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "daylight preset has unit sun direction and valid fog range" {
+    let l = SceneLight.daylight()
+    let dir = l.sun_dir.truncate()
+    assert approx_eq(dir.length(), 1.0, 1e-4)
+    assert l.sun_dir.w > 0.0
+    assert l.fog_color.w < l.fog_params.x
+}

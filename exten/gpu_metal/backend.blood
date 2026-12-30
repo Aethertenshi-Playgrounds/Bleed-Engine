@@ -1,0 +1,62 @@
+namespace exten.gpu_metal
+
+/// Flat C-ABI bindings to the Objective-C ARC Metal/AppKit shim in `metal_host.m`.
+pub extern service MetalHost {
+    fn window_init(width: u32, height: u32, title: std.ffi.CStr) -> bool = "bleed_window_init"
+    fn window_poll(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) = "bleed_window_poll"
+    fn window_width() -> u32 = "bleed_window_width"
+    fn window_height() -> u32 = "bleed_window_height"
+    fn window_should_close() -> bool = "bleed_window_should_close"
+    fn window_set_title(title: std.ffi.CStr) = "bleed_window_set_title"
+    fn window_shutdown() = "bleed_window_shutdown"
+    fn metal_upload_mesh(verts: [exten.mesh.Vertex], indices: [u32]) -> u64 = "bleed_metal_upload_mesh"
+    fn metal_set_light(light: exten.light.SceneLight) = "bleed_metal_set_light"
+    fn metal_begin_frame(view_proj: math.Mat4, cam_x: f32, cam_y: f32, cam_z: f32) = "bleed_metal_begin_frame"
+    fn metal_submit(mesh_id: u64, model: math.Mat4, r: f32, g: f32, b: f32, a: f32) = "bleed_metal_submit"
+    fn metal_end_frame() = "bleed_metal_end_frame"
+}
+
+/// Implements `core.Window` on top of macOS AppKit.
+pub layer MetalWindow: core.Window needs { MetalHost } {
+    fn width() -> u32 { MetalHost.window_width() }
+    fn height() -> u32 { MetalHost.window_height() }
+    fn should_close() -> bool { MetalHost.window_should_close() }
+}
+
+/// Implements `core.Renderer` on top of macOS Metal.
+pub layer MetalRenderer: core.Renderer needs { MetalHost } {
+    fn begin_frame(cam: core.CameraData) {
+        MetalHost.metal_begin_frame(cam.view_proj, cam.position.x, cam.position.y, cam.position.z)
+    }
+    fn submit(draw: core.DrawCall) {
+        MetalHost.metal_submit(draw.mesh.raw, draw.model, draw.color.x, draw.color.y, draw.color.z, draw.color.w)
+    }
+    fn end_frame() {
+        MetalHost.metal_end_frame()
+    }
+}
+
+pub fn init(width: u32, height: u32, title: std.ffi.CStr) -> bool needs { MetalHost } {
+    MetalHost.window_init(width, height, title)
+}
+
+pub fn poll_raw(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) needs { MetalHost } {
+    MetalHost.window_poll(mut keys, mut dx, mut dy, mut buttons)
+}
+
+pub fn upload_mesh(mesh: exten.mesh.MeshData) -> core.MeshId needs { MetalHost } {
+    let raw_id = MetalHost.metal_upload_mesh(mesh.vertices.view_of(), mesh.indices.view_of())
+    core.MeshId.new(raw_id)
+}
+
+pub fn set_light(light: exten.light.SceneLight) needs { MetalHost } {
+    MetalHost.metal_set_light(light)
+}
+
+pub fn set_title(title: std.ffi.CStr) needs { MetalHost } {
+    MetalHost.window_set_title(title)
+}
+
+pub fn shutdown() needs { MetalHost } {
+    MetalHost.window_shutdown()
+}

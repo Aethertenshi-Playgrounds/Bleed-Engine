@@ -1,0 +1,32 @@
+namespace exten.light
+
+/// Packed directional sun, hemisphere ambient, and linear distance fog uniforms.
+/// Matches the `BleedLight` C/MSL layout byte-for-byte.
+@repr(C)
+pub struct SceneLight {
+    /// `xyz` = normalized direction toward sun, `w` = sun intensity.
+    pub sun_dir: math.Vec4
+    /// `rgb` = sun color, `w` = unused.
+    pub sun_color: math.Vec4
+    /// `rgb` = hemisphere upper sky ambient color, `w` = ambient intensity.
+    pub sky_color: math.Vec4
+    /// `rgb` = hemisphere lower ground ambient color, `w` = unused.
+    pub ground_color: math.Vec4
+    /// `rgb` = fog & clear color, `w` = fog start distance.
+    pub fog_color: math.Vec4
+    /// `x` = fog end distance, `y/z/w` = reserved.
+    pub fog_params: math.Vec4
+}
+
+/// Crisp warm daylight preset suited for stylized low-poly scenes.
+pub fn SceneLight.daylight() -> SceneLight {
+    let dir = math.Vec3.new(0.45, 0.80, 0.35).normalize_or_zero()
+    SceneLight {
+        sun_dir: math.Vec4.new(dir.x, dir.y, dir.z, 1.15),
+        sun_color: math.Vec4.new(1.0, 0.96, 0.88, 1.0),
+        sky_color: math.Vec4.new(0.55, 0.72, 0.95, 0.65),
+        ground_color: math.Vec4.new(0.32, 0.28, 0.22, 1.0),
+        fog_color: math.Vec4.new(0.68, 0.80, 0.94, 45.0),
+        fog_params: math.Vec4.new(160.0, 0.0, 0.0, 0.0),
+    }
+}

@@ -1,0 +1,12 @@
+namespace exten.input
+
+pub const KEY_W: u8 = 0
+pub const KEY_A: u8 = 1
+pub const KEY_S: u8 = 2
+pub const KEY_D: u8 = 3
+pub const KEY_Q: u8 = 4
+pub const KEY_E: u8 = 5
+pub const KEY_SHIFT: u8 = 6
+pub const KEY_SPACE: u8 = 7
+pub const KEY_ESC: u8 = 8
+pub const KEY_COUNT: u64 = 16

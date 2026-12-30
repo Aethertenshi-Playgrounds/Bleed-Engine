@@ -1,0 +1,62 @@
+namespace exten.input
+
+/// Frame-buffered keyboard and mouse state with edge detection.
+pub struct InputState {
+    pub down: Vec<bool>
+    pub prev_down: Vec<bool>
+    pub mouse: MouseState
+}
+
+pub fn InputState.new() -> InputState {
+    InputState {
+        down: Vec.filled(KEY_COUNT, false),
+        prev_down: Vec.filled(KEY_COUNT, false),
+        mouse: MouseState.new(),
+    }
+}
+
+/// Snapshots current key states as previous and resets relative mouse deltas.
+pub fn InputState.begin_frame(mut s: InputState) {
+    for i in 0..KEY_COUNT {
+        s.prev_down[i] = s.down[i]
+    }
+    s.mouse.dx = 0.0
+    s.mouse.dy = 0.0
+}
+
+pub fn InputState.set_key(mut s: InputState, key: u8, pressed: bool) {
+    let idx = key.to_u64()
+    if idx < s.down.len() {
+        s.down[idx] = pressed
+    }
+}
+
+pub fn InputState.add_mouse_delta(mut s: InputState, dx: f32, dy: f32) {
+    s.mouse.dx += dx
+    s.mouse.dy += dy
+}
+
+pub fn InputState.set_mouse_left(mut s: InputState, pressed: bool) {
+    s.mouse.left_down = pressed
+}
+
+pub fn InputState.set_mouse_right(mut s: InputState, pressed: bool) {
+    s.mouse.right_down = pressed
+}
+
+pub fn InputState.is_down(s: InputState, key: u8) -> bool {
+    let idx = key.to_u64()
+    if idx < s.down.len() { s.down[idx] } else { false }
+}
+
+pub fn InputState.just_pressed(s: InputState, key: u8) -> bool {
+    let idx = key.to_u64()
+    if idx < s.down.len() { s.down[idx] && !s.prev_down[idx] } else { false }
+}
+
+/// Returns `1.0` when `pos_key` is held, `-1.0` when `neg_key` is held, or `0.0`.
+pub fn InputState.axis(s: InputState, pos_key: u8, neg_key: u8) -> f32 {
+    let p = if s.is_down(pos_key) { 1.0 } else { 0.0 }
+    let n = if s.is_down(neg_key) { 1.0 } else { 0.0 }
+    p - n
+}

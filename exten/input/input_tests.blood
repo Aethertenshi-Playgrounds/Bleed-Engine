@@ -1,0 +1,27 @@
+namespace exten.input
+
+test "input edge detection axis and mouse reset" {
+    let s = InputState.new()
+    assert !s.is_down(KEY_W)
+    assert !s.just_pressed(KEY_W)
+
+    s.begin_frame()
+    s.set_key(KEY_W, true)
+    s.add_mouse_delta(3.5, -2.0)
+    assert s.is_down(KEY_W)
+    assert s.just_pressed(KEY_W)
+    assert s.axis(KEY_W, KEY_S) == 1.0
+    assert s.mouse.dx == 3.5
+
+    // Next frame: still held, no longer just_pressed, mouse delta cleared.
+    s.begin_frame()
+    assert s.is_down(KEY_W)
+    assert !s.just_pressed(KEY_W)
+    assert s.mouse.dx == 0.0
+    assert s.mouse.dy == 0.0
+
+    s.set_key(KEY_S, true)
+    assert s.axis(KEY_W, KEY_S) == 0.0
+    s.set_key(KEY_W, false)
+    assert s.axis(KEY_W, KEY_S) == -1.0
+}

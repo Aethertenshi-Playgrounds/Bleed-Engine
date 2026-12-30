@@ -1,0 +1,472 @@
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <simd/simd.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+
+typedef struct {
+    float px, py, pz;
+    float nx, ny, nz;
+    float r, g, b, a;
+} BleedVertex;
+
+typedef struct {
+    float sun_dir[4];
+    float sun_color[4];
+    float sky_color[4];
+    float ground_color[4];
+    float fog_color[4];
+    float fog_params[4];
+} BleedLight;
+
+typedef struct {
+    simd_float4x4 view_proj;
+    simd_float4 cam_pos;
+    BleedLight light;
+} BleedFrameUniforms;
+
+typedef struct {
+    simd_float4x4 model;
+    simd_float4 tint;
+} BleedDrawUniforms;
+
+@interface BleedGpuMesh : NSObject
+@property (nonatomic, strong) id<MTLBuffer> vbuf;
+@property (nonatomic, strong) id<MTLBuffer> ibuf;
+@property (nonatomic, assign) NSUInteger indexCount;
+@end
+
+@implementation BleedGpuMesh
+@end
+
+static const char *kBleedShaderSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "\n"
+    "struct VertexIn {\n"
+    "    float3 pos   [[attribute(0)]];\n"
+    "    float3 norm  [[attribute(1)]];\n"
+    "    float4 color [[attribute(2)]];\n"
+    "};\n"
+    "\n"
+    "struct LightData {\n"
+    "    float4 sun_dir;\n"
+    "    float4 sun_color;\n"
+    "    float4 sky_color;\n"
+    "    float4 ground_color;\n"
+    "    float4 fog_color;\n"
+    "    float4 fog_params;\n"
+    "};\n"
+    "\n"
+    "struct FrameUniforms {\n"
+    "    float4x4 view_proj;\n"
+    "    float4 cam_pos;\n"
+    "    LightData light;\n"
+    "};\n"
+    "\n"
+    "struct DrawUniforms {\n"
+    "    float4x4 model;\n"
+    "    float4 tint;\n"
+    "};\n"
+    "\n"
+    "struct VertexOut {\n"
+    "    float4 position [[position]];\n"
+    "    float3 world_pos;\n"
+    "    float3 world_norm;\n"
+    "    float4 color;\n"
+    "};\n"
+    "\n"
+    "vertex VertexOut bleed_vs(VertexIn in [[stage_in]],\n"
+    "                          constant FrameUniforms &frame [[buffer(1)]],\n"
+    "                          constant DrawUniforms &draw [[buffer(2)]]) {\n"
+    "    float4 wp = draw.model * float4(in.pos, 1.0);\n"
+    "    float3 wn = normalize((draw.model * float4(in.norm, 0.0)).xyz);\n"
+    "    VertexOut out;\n"
+    "    out.position = frame.view_proj * wp;\n"
+    "    out.world_pos = wp.xyz;\n"
+    "    out.world_norm = wn;\n"
+    "    out.color = in.color * draw.tint;\n"
+    "    return out;\n"
+    "}\n"
+    "\n"
+    "fragment float4 bleed_fs(VertexOut in [[stage_in]],\n"
+    "                         constant FrameUniforms &frame [[buffer(1)]]) {\n"
+    "    float3 n = normalize(in.world_norm);\n"
+    "    float3 l = normalize(frame.light.sun_dir.xyz);\n"
+    "    float ndotl = max(dot(n, l), 0.0);\n"
+    "    float hemi = n.y * 0.5 + 0.5;\n"
+    "    float3 ambient = mix(frame.light.ground_color.rgb, frame.light.sky_color.rgb, hemi) * frame.light.sky_color.w;\n"
+    "    float3 diffuse = frame.light.sun_color.rgb * (ndotl * frame.light.sun_dir.w);\n"
+    "    float3 lit = in.color.rgb * (ambient + diffuse);\n"
+    "    float dist = length(in.world_pos - frame.cam_pos.xyz);\n"
+    "    float fog_start = frame.light.fog_color.w;\n"
+    "    float fog_end = max(frame.light.fog_params.x, fog_start + 0.001);\n"
+    "    float fog = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);\n"
+    "    float3 final_rgb = mix(lit, frame.light.fog_color.rgb, fog);\n"
+    "    return float4(final_rgb, in.color.a);\n"
+    "}\n";
+
+static uint8_t g_keys[16] = {0};
+static float g_mouse_dx = 0.0f;
+static float g_mouse_dy = 0.0f;
+static bool g_left_down = false;
+static bool g_right_down = false;
+static bool g_should_close = false;
+
+static int map_macos_keycode(unsigned short code) {
+    switch (code) {
+        case 13: return 0; // W
+        case 0:  return 1; // A
+        case 1:  return 2; // S
+        case 2:  return 3; // D
+        case 12: return 4; // Q
+        case 14: return 5; // E
+        case 56:
+        case 60: return 6; // Shift
+        case 49: return 7; // Space
+        case 53: return 8; // Esc
+        default: return -1;
+    }
+}
+
+@interface BleedMetalView : NSView
+@property (nonatomic, strong) CAMetalLayer *metalLayer;
+@end
+
+@implementation BleedMetalView
+- (instancetype)initWithFrame:(NSRect)frame device:(id<MTLDevice>)device {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.wantsLayer = YES;
+        _metalLayer = [CAMetalLayer layer];
+        _metalLayer.device = device;
+        _metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        _metalLayer.framebufferOnly = YES;
+        self.layer = _metalLayer;
+    }
+    return self;
+}
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    CGFloat scale = self.window ? self.window.backingScaleFactor : 1.0;
+    _metalLayer.drawableSize = CGSizeMake(newSize.width * scale, newSize.height * scale);
+}
+- (void)keyDown:(NSEvent *)event {
+    int k = map_macos_keycode(event.keyCode);
+    if (k >= 0 && k < 16) g_keys[k] = 1;
+}
+- (void)keyUp:(NSEvent *)event {
+    int k = map_macos_keycode(event.keyCode);
+    if (k >= 0 && k < 16) g_keys[k] = 0;
+}
+- (void)flagsChanged:(NSEvent *)event {
+    g_keys[6] = (event.modifierFlags & NSEventModifierFlagShift) ? 1 : 0;
+}
+- (void)mouseDown:(NSEvent *)event { (void)event; g_left_down = true; }
+- (void)mouseUp:(NSEvent *)event { (void)event; g_left_down = false; }
+- (void)rightMouseDown:(NSEvent *)event { (void)event; g_right_down = true; }
+- (void)rightMouseUp:(NSEvent *)event { (void)event; g_right_down = false; }
+- (void)mouseDragged:(NSEvent *)event {
+    g_mouse_dx += (float)event.deltaX;
+    g_mouse_dy += (float)event.deltaY;
+}
+- (void)rightMouseDragged:(NSEvent *)event {
+    g_mouse_dx += (float)event.deltaX;
+    g_mouse_dy += (float)event.deltaY;
+}
+@end
+
+@interface BleedWindowDelegate : NSObject <NSWindowDelegate>
+@end
+
+@implementation BleedWindowDelegate
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    g_should_close = true;
+}
+@end
+
+static NSWindow *g_window = nil;
+static BleedMetalView *g_view = nil;
+static BleedWindowDelegate *g_delegate = nil;
+static id<MTLDevice> g_device = nil;
+static id<MTLCommandQueue> g_queue = nil;
+static id<MTLRenderPipelineState> g_pipeline = nil;
+static id<MTLDepthStencilState> g_depth_state = nil;
+static id<MTLTexture> g_depth_tex = nil;
+static NSUInteger g_depth_w = 0;
+static NSUInteger g_depth_h = 0;
+
+static id<CAMetalDrawable> g_curr_drawable = nil;
+static id<MTLCommandBuffer> g_curr_cmd = nil;
+static id<MTLRenderCommandEncoder> g_curr_enc = nil;
+
+static BleedLight g_light;
+static BleedFrameUniforms g_frame_uniforms;
+
+static NSMutableArray<BleedGpuMesh *> *g_meshes = nil;
+
+static void ensure_depth_texture(NSUInteger w, NSUInteger h) {
+    if (w == 0 || h == 0) return;
+    if (g_depth_tex && g_depth_w == w && g_depth_h == h) return;
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                     width:w
+                                    height:h
+                                 mipmapped:NO];
+    desc.usage = MTLTextureUsageRenderTarget;
+    desc.storageMode = MTLStorageModePrivate;
+    g_depth_tex = [g_device newTextureWithDescriptor:desc];
+    g_depth_w = w;
+    g_depth_h = h;
+}
+
+bool bleed_window_init(uint32_t width, uint32_t height, const char *title) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+        g_device = MTLCreateSystemDefaultDevice();
+        if (!g_device) return false;
+        g_queue = [g_device newCommandQueue];
+        if (!g_queue) return false;
+
+        NSString *src = [NSString stringWithUTF8String:kBleedShaderSource];
+        NSError *err = nil;
+        id<MTLLibrary> lib = [g_device newLibraryWithSource:src options:nil error:&err];
+        if (!lib) {
+            NSLog(@"Bleed Metal shader compile error: %@", err);
+            return false;
+        }
+
+        id<MTLFunction> vs = [lib newFunctionWithName:@"bleed_vs"];
+        id<MTLFunction> fs = [lib newFunctionWithName:@"bleed_fs"];
+
+        MTLVertexDescriptor *vd = [[MTLVertexDescriptor alloc] init];
+        vd.attributes[0].format = MTLVertexFormatFloat3;
+        vd.attributes[0].offset = 0;
+        vd.attributes[0].bufferIndex = 0;
+        vd.attributes[1].format = MTLVertexFormatFloat3;
+        vd.attributes[1].offset = 12;
+        vd.attributes[1].bufferIndex = 0;
+        vd.attributes[2].format = MTLVertexFormatFloat4;
+        vd.attributes[2].offset = 24;
+        vd.attributes[2].bufferIndex = 0;
+        vd.layouts[0].stride = sizeof(BleedVertex);
+        vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+
+        MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+        pd.vertexFunction = vs;
+        pd.fragmentFunction = fs;
+        pd.vertexDescriptor = vd;
+        pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        pd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+
+        g_pipeline = [g_device newRenderPipelineStateWithDescriptor:pd error:&err];
+        if (!g_pipeline) {
+            NSLog(@"Bleed Metal pipeline error: %@", err);
+            return false;
+        }
+
+        MTLDepthStencilDescriptor *dsd = [[MTLDepthStencilDescriptor alloc] init];
+        dsd.depthCompareFunction = MTLCompareFunctionLess;
+        dsd.depthWriteEnabled = YES;
+        g_depth_state = [g_device newDepthStencilStateWithDescriptor:dsd];
+
+        // Default light
+        memset(&g_light, 0, sizeof(g_light));
+        g_light.sun_dir[0] = 0.45f; g_light.sun_dir[1] = 0.80f; g_light.sun_dir[2] = 0.35f; g_light.sun_dir[3] = 1.15f;
+        g_light.sun_color[0] = 1.0f; g_light.sun_color[1] = 0.96f; g_light.sun_color[2] = 0.88f;
+        g_light.sky_color[0] = 0.55f; g_light.sky_color[1] = 0.72f; g_light.sky_color[2] = 0.95f; g_light.sky_color[3] = 0.65f;
+        g_light.ground_color[0] = 0.32f; g_light.ground_color[1] = 0.28f; g_light.ground_color[2] = 0.22f;
+        g_light.fog_color[0] = 0.68f; g_light.fog_color[1] = 0.80f; g_light.fog_color[2] = 0.94f; g_light.fog_color[3] = 45.0f;
+        g_light.fog_params[0] = 160.0f;
+
+        NSRect rect = NSMakeRect(100, 100, width, height);
+        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        g_window = [[NSWindow alloc] initWithContentRect:rect
+                                               styleMask:style
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+        g_window.releasedWhenClosed = NO;
+        g_meshes = [NSMutableArray array];
+        g_delegate = [[BleedWindowDelegate alloc] init];
+        g_window.delegate = g_delegate;
+        if (title) {
+            g_window.title = [NSString stringWithUTF8String:title];
+        }
+        g_view = [[BleedMetalView alloc] initWithFrame:rect device:g_device];
+        g_window.contentView = g_view;
+        [g_window makeKeyAndOrderFront:nil];
+        [g_window makeFirstResponder:g_view];
+        [g_view setFrameSize:g_view.frame.size];
+        [NSApp activateIgnoringOtherApps:YES];
+        g_should_close = false;
+        return true;
+    }
+}
+
+void bleed_window_poll(uint8_t *keys_out, size_t keys_len, float *dx_out, float *dy_out, uint8_t *buttons_out) {
+    @autoreleasepool {
+        NSEvent *event = nil;
+        while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                           untilDate:nil
+                                              inMode:NSDefaultRunLoopMode
+                                             dequeue:YES])) {
+            [NSApp sendEvent:event];
+        }
+        [NSApp updateWindows];
+        if (keys_out) {
+            size_t n = keys_len < 16 ? keys_len : 16;
+            memcpy(keys_out, g_keys, n);
+        }
+        if (dx_out) *dx_out = g_mouse_dx;
+        if (dy_out) *dy_out = g_mouse_dy;
+        g_mouse_dx = 0.0f;
+        g_mouse_dy = 0.0f;
+        if (buttons_out) {
+            *buttons_out = (uint8_t)((g_left_down ? 1 : 0) | (g_right_down ? 2 : 0));
+        }
+    }
+}
+
+uint32_t bleed_window_width(void) {
+    if (!g_view) return 0;
+    return (uint32_t)g_view.metalLayer.drawableSize.width;
+}
+
+uint32_t bleed_window_height(void) {
+    if (!g_view) return 0;
+    return (uint32_t)g_view.metalLayer.drawableSize.height;
+}
+
+bool bleed_window_should_close(void) {
+    return g_should_close;
+}
+
+void bleed_window_set_title(const char *title) {
+    if (!g_window || !title) return;
+    @autoreleasepool {
+        g_window.title = [NSString stringWithUTF8String:title];
+    }
+}
+
+void bleed_window_shutdown(void) {
+    @autoreleasepool {
+        g_curr_enc = nil;
+        g_curr_cmd = nil;
+        g_curr_drawable = nil;
+        if (g_meshes) {
+            [g_meshes removeAllObjects];
+            g_meshes = nil;
+        }
+        g_depth_tex = nil;
+        g_pipeline = nil;
+        g_depth_state = nil;
+        g_queue = nil;
+        g_device = nil;
+        if (g_window) {
+            g_window.delegate = nil;
+            if (!g_should_close) {
+                [g_window orderOut:nil];
+                [g_window close];
+            }
+            g_window = nil;
+        }
+        g_view = nil;
+        g_delegate = nil;
+    }
+}
+
+uint64_t bleed_metal_upload_mesh(const BleedVertex *verts, size_t vlen, const uint32_t *indices, size_t ilen) {
+    if (!g_device || !g_meshes || !verts || !indices || vlen == 0 || ilen == 0) return 0;
+    @autoreleasepool {
+        id<MTLBuffer> vbuf = [g_device newBufferWithBytes:verts
+                                                   length:vlen * sizeof(BleedVertex)
+                                                  options:MTLResourceStorageModeShared];
+        id<MTLBuffer> ibuf = [g_device newBufferWithBytes:indices
+                                                   length:ilen * sizeof(uint32_t)
+                                                  options:MTLResourceStorageModeShared];
+        if (!vbuf || !ibuf) return 0;
+        BleedGpuMesh *m = [[BleedGpuMesh alloc] init];
+        m.vbuf = vbuf;
+        m.ibuf = ibuf;
+        m.indexCount = (NSUInteger)ilen;
+        [g_meshes addObject:m];
+        return (uint64_t)g_meshes.count; // 1-based ID (0 = invalid)
+    }
+}
+
+void bleed_metal_set_light(const BleedLight *light) {
+    if (!light) return;
+    g_light = *light;
+}
+
+void bleed_metal_begin_frame(const float *view_proj_16, float cam_x, float cam_y, float cam_z) {
+    if (!g_view || !g_queue || !g_pipeline || !view_proj_16) return;
+    @autoreleasepool {
+        CGSize ds = g_view.metalLayer.drawableSize;
+        if (ds.width < 1 || ds.height < 1) return;
+        ensure_depth_texture((NSUInteger)ds.width, (NSUInteger)ds.height);
+
+        g_curr_drawable = [g_view.metalLayer nextDrawable];
+        if (!g_curr_drawable) return;
+
+        g_curr_cmd = [g_queue commandBuffer];
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = g_curr_drawable.texture;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        rpd.colorAttachments[0].clearColor = MTLClearColorMake(
+            g_light.fog_color[0], g_light.fog_color[1], g_light.fog_color[2], 1.0);
+        rpd.depthAttachment.texture = g_depth_tex;
+        rpd.depthAttachment.loadAction = MTLLoadActionClear;
+        rpd.depthAttachment.storeAction = MTLStoreActionDontCare;
+        rpd.depthAttachment.clearDepth = 1.0;
+
+        g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+        [g_curr_enc setRenderPipelineState:g_pipeline];
+        [g_curr_enc setDepthStencilState:g_depth_state];
+        [g_curr_enc setCullMode:MTLCullModeBack];
+        [g_curr_enc setFrontFacingWinding:MTLWindingCounterClockwise];
+
+        memcpy(&g_frame_uniforms.view_proj, view_proj_16, sizeof(simd_float4x4));
+        g_frame_uniforms.cam_pos = simd_make_float4(cam_x, cam_y, cam_z, 1.0f);
+        g_frame_uniforms.light = g_light;
+        [g_curr_enc setVertexBytes:&g_frame_uniforms length:sizeof(g_frame_uniforms) atIndex:1];
+        [g_curr_enc setFragmentBytes:&g_frame_uniforms length:sizeof(g_frame_uniforms) atIndex:1];
+    }
+}
+
+void bleed_metal_submit(uint64_t mesh_id, const float *model_16, float r, float g, float b, float a) {
+    if (!g_curr_enc || !g_meshes || !model_16 || mesh_id == 0 || mesh_id > g_meshes.count) return;
+    BleedGpuMesh *m = g_meshes[(NSUInteger)(mesh_id - 1)];
+    BleedDrawUniforms du;
+    memcpy(&du.model, model_16, sizeof(simd_float4x4));
+    du.tint = simd_make_float4(r, g, b, a);
+    [g_curr_enc setVertexBuffer:m.vbuf offset:0 atIndex:0];
+    [g_curr_enc setVertexBytes:&du length:sizeof(du) atIndex:2];
+    [g_curr_enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                           indexCount:m.indexCount
+                            indexType:MTLIndexTypeUInt32
+                          indexBuffer:m.ibuf
+                    indexBufferOffset:0];
+}
+
+void bleed_metal_end_frame(void) {
+    if (!g_curr_enc || !g_curr_cmd || !g_curr_drawable) return;
+    @autoreleasepool {
+        [g_curr_enc endEncoding];
+        [g_curr_cmd presentDrawable:g_curr_drawable];
+        [g_curr_cmd commit];
+        g_curr_enc = nil;
+        g_curr_cmd = nil;
+        g_curr_drawable = nil;
+    }
+}

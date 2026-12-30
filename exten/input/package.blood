@@ -1,0 +1,5 @@
+Package {
+    name: "exten.input"
+    caps: []
+    deps: [Dep { name: "core" }]
+}
