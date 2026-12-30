@@ -1,0 +1,180 @@
+namespace exten.ui
+
+/// Animated dropdown / popup menu state.
+@derive(Copy)
+pub struct DropdownMenu {
+    pub open: bool
+    pub selected: u32
+    pub anim_t: f32
+    pub state: WidgetState
+}
+
+pub fn DropdownMenu.new(selected: u32) -> DropdownMenu {
+    DropdownMenu {
+        open: false,
+        selected,
+        anim_t: 0.0,
+        state: .Normal,
+    }
+}
+
+pub fn DropdownMenu.toggle(mut dm: DropdownMenu) {
+    if dm.state is .Disabled {
+        return
+    }
+    dm.open = !dm.open
+}
+
+pub fn DropdownMenu.close(mut dm: DropdownMenu) {
+    dm.open = false
+}
+
+pub fn DropdownMenu.select(mut dm: DropdownMenu, index: u32) {
+    if dm.state is .Disabled {
+        return
+    }
+    dm.selected = index
+    dm.open = false
+}
+
+pub fn DropdownMenu.is_visible(dm: DropdownMenu) -> bool {
+    dm.open || dm.anim_t > 0.005
+}
+
+pub fn DropdownMenu.is_active(dm: DropdownMenu) -> bool {
+    let target = if dm.open { 1.0 } else { 0.0 }
+    (dm.anim_t - target).abs() > 0.005
+}
+
+pub fn DropdownMenu.tick(mut dm: DropdownMenu, dt: f32) -> bool {
+    let target = if dm.open { 1.0 } else { 0.0 }
+    let diff = target - dm.anim_t
+    if diff.abs() <= 0.005 {
+        dm.anim_t = target
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let alpha = step * 14.0
+    let factor = if alpha > 1.0 { 1.0 } else { alpha }
+    dm.anim_t += diff * factor
+    if (target - dm.anim_t).abs() <= 0.005 {
+        dm.anim_t = target
+        return false
+    }
+    true
+}
+
+pub fn dropdown_menu_rect(anchor: UiRect, item_count: u64, metrics: UiMetrics, anim_t: f32) -> UiRect {
+    let row_h = metrics.min_touch_target()
+    let rise = (1.0 - anim_t) * metrics.dp(6.0)
+    UiRect.new(
+        anchor.x,
+        anchor.y + anchor.h + metrics.dp(6.0) - rise,
+        anchor.w,
+        row_h * item_count.to_f32(),
+    )
+}
+
+pub fn dropdown_item_rect(menu_rect: UiRect, index: u64, metrics: UiMetrics) -> UiRect {
+    let row_h = metrics.min_touch_target()
+    UiRect.new(menu_rect.x, menu_rect.y + row_h * index.to_f32(), menu_rect.w, row_h)
+}
+
+/// Draws the flat dropdown trigger button (no stroke unless focused).
+pub fn draw_dropdown_trigger(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    anchor: UiRect,
+    label: str,
+    dm: DropdownMenu,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) {
+    let m = theme.metrics
+    let rad = m.dp(theme.radius_md)
+    let bg = if dm.state is .Disabled { theme.surface } else { theme.surface_alt }
+    draw_rounded_panel(mut dl, anchor, rad, bg.r, bg.g, bg.b, 1.0)
+
+    if dm.state is .Focused {
+        draw_stroke(mut dl, anchor, rad, 1.5, theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+    }
+
+    let pad_x = m.dp(16.0)
+    let sz = m.sp(14.0)
+    let fg = if dm.state is .Disabled { theme.text_disabled } else { theme.text_primary }
+    draw_label(
+        mut dl, atlas, label,
+        anchor.x + pad_x, anchor.y + (anchor.h - sz) * 0.5, sz,
+        fg.r, fg.g, fg.b, 1.0,
+    )
+
+    let chev = if dm.open { "^" } else { "v" }
+    let cw = exten.font.measure_text(atlas, chev, sz)
+    draw_label(
+        mut dl, atlas, chev,
+        anchor.x + anchor.w - pad_x - cw, anchor.y + (anchor.h - sz) * 0.5, sz,
+        theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
+    )
+
+    a11y.push(A11yNode {
+        id: 350, role: .Button, label: label.clone(),
+        bounds: m.ensure_touch_rect(anchor),
+        enabled: !(dm.state is .Disabled),
+        focused: dm.state is .Focused || dm.open,
+        checked: dm.open,
+    })
+}
+
+/// Draws the popup menu card with `48dp` rows, 1px dividers, and crimson dot on the selected item.
+pub fn draw_dropdown_menu(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    menu_rect: UiRect,
+    items: [str],
+    dm: DropdownMenu,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) {
+    let m = theme.metrics
+    let a = dm.anim_t
+    let rad = m.dp(theme.radius_md)
+    draw_rounded_panel(mut dl, menu_rect, rad, theme.surface.r, theme.surface.g, theme.surface.b, a)
+    draw_stroke(mut dl, menu_rect, rad, 1.0, theme.border.r, theme.border.g, theme.border.b, a)
+
+    let pad_x = m.dp(16.0)
+    let sz = m.sp(14.0)
+    let dot_d = m.dp(8.0)
+
+    for i in 0..items.len() {
+        let ir = dropdown_item_rect(menu_rect, i, m)
+        let is_sel = i.to_u32() == dm.selected
+        if is_sel {
+            draw_rounded_panel(
+                mut dl, ir, rad,
+                theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, a * 0.85,
+            )
+            let dx = ir.x + ir.w - pad_x - dot_d
+            let dy = ir.y + (ir.h - dot_d) * 0.5
+            draw_rounded_panel(
+                mut dl, UiRect.new(dx, dy, dot_d, dot_d), dot_d * 0.5,
+                theme.accent.r, theme.accent.g, theme.accent.b, a,
+            )
+        }
+        let fg = if is_sel { theme.text_primary } else { theme.text_secondary }
+        draw_label(
+            mut dl, atlas, items[i],
+            ir.x + pad_x, ir.y + (ir.h - sz) * 0.5, sz,
+            fg.r, fg.g, fg.b, a,
+        )
+        if i + 1 < items.len() {
+            dl.push_rect(
+                UiRect.new(ir.x, ir.y + ir.h - 1.0, ir.w, 1.0),
+                theme.border.r, theme.border.g, theme.border.b, a,
+            )
+        }
+        a11y.push(A11yNode {
+            id: 360 + i, role: .Button, label: items[i].clone(),
+            bounds: ir, enabled: dm.open, focused: false, checked: is_sel,
+        })
+    }
+}

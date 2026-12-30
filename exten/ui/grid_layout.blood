@@ -1,0 +1,78 @@
+namespace exten.ui
+
+/// Fixed or responsive multi-column grid layout configuration (gaps/heights in `dp`).
+@derive(Copy)
+pub struct UIGridLayout {
+    pub columns: u32
+    pub gap_x_dp: f32
+    pub gap_y_dp: f32
+    pub cell_height_dp: f32
+    pub min_cell_w_dp: f32
+}
+
+pub fn UIGridLayout.fixed(columns: u32, gap_dp: f32, cell_height_dp: f32) -> UIGridLayout {
+    UIGridLayout {
+        columns: if columns > 0 { columns } else { 1 },
+        gap_x_dp: gap_dp,
+        gap_y_dp: gap_dp,
+        cell_height_dp,
+        min_cell_w_dp: 0.0,
+    }
+}
+
+pub fn UIGridLayout.responsive(min_cell_w_dp: f32, gap_dp: f32, cell_height_dp: f32) -> UIGridLayout {
+    UIGridLayout {
+        columns: 0,
+        gap_x_dp: gap_dp,
+        gap_y_dp: gap_dp,
+        cell_height_dp,
+        min_cell_w_dp: if min_cell_w_dp > 1.0 { min_cell_w_dp } else { 120.0 },
+    }
+}
+
+/// Resolves the active column count for fixed or responsive grids.
+pub fn resolve_grid_columns(container_w: f32, cfg: UIGridLayout, metrics: UiMetrics) -> u32 {
+    if cfg.columns > 0 {
+        return cfg.columns
+    }
+    let min_w = metrics.dp(cfg.min_cell_w_dp)
+    let gap_x = metrics.dp(cfg.gap_x_dp)
+    if container_w <= 0.0 || min_w <= 0.0 {
+        return 1
+    }
+    let cols = ((container_w + gap_x) / (min_w + gap_x)).floor().to_u32()
+    if cols > 0 { cols } else { 1 }
+}
+
+/// Computes grid cell rects into `out` (reusing its buffer) and returns total content height.
+pub fn compute_grid_layout(
+    container: UiRect,
+    cfg: UIGridLayout,
+    item_count: u64,
+    metrics: UiMetrics,
+    mut out: Vec<UiRect>,
+) -> f32 {
+    out.clear()
+    if item_count == 0 {
+        return 0.0
+    }
+    let cols = resolve_grid_columns(container.w, cfg, metrics)
+    let cols_u64 = cols.to_u64()
+    let gap_x = metrics.dp(cfg.gap_x_dp)
+    let gap_y = metrics.dp(cfg.gap_y_dp)
+    let cell_h = metrics.dp(cfg.cell_height_dp)
+    let total_gaps_x = gap_x * (cols - 1).to_f32()
+    let avail_w = if container.w > total_gaps_x { container.w - total_gaps_x } else { 0.0 }
+    let cell_w = avail_w / cols.to_f32()
+
+    for i in 0..item_count {
+        let col = i % cols_u64
+        let row = i / cols_u64
+        let x = container.x + (cell_w + gap_x) * col.to_f32()
+        let y = container.y + (cell_h + gap_y) * row.to_f32()
+        out.push(UiRect.new(x, y, cell_w, cell_h))
+    }
+
+    let rows = (item_count + cols_u64 - 1) / cols_u64
+    rows.to_f32() * cell_h + (rows - 1).to_f32() * gap_y
+}

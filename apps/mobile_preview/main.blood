@@ -30,24 +30,8 @@ priv fn draw_flat_toolbar_btn(
     hovered && ptr.just_clicked
 }
 
-priv fn tab_title(idx: u32) -> str {
-    match idx {
-        0 => "Home"
-        1 => "Activity"
-        _ => "Settings"
-    }
-}
-
-priv fn menu_row_label(idx: u64) -> str {
-    match idx {
-        0 => "Open dialog"
-        1 => "Open bottom sheet"
-        _ => "Show snackbar"
-    }
-}
-
 /// Interactive Chrome-DevTools-style mobile previewer running natively in Metal on macOS.
-/// Showcases P1 Phase 2 (#14 Modal/Dialog, #15 BottomSheet, #16 Toast/Snackbar, #17 TopBar & BottomNavBar).
+/// Showcases P1 Phase 3 (#18 Dropdown/Menu, #19 VirtualList, #20 UIGridLayout).
 pub fn main() -> u8 {
     provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow } {
         if !exten.gpu_metal.init(1120, 920, c"Bleed Engine - Mobile Preview") {
@@ -66,11 +50,14 @@ pub fn main() -> u8 {
         }
 
         let dl_chrome = exten.ui.UiDrawList.with_capacity(256)
-        let dl_phone = exten.ui.UiDrawList.with_capacity(512)
+        let dl_phone = exten.ui.UiDrawList.with_capacity(256)
+        let dl_scroll = exten.ui.UiDrawList.with_capacity(512)
+        let dl_menu = exten.ui.UiDrawList.with_capacity(128)
         let dl_overlay = exten.ui.UiDrawList.with_capacity(64)
         let clip_stack = exten.ui.ClipStack.with_capacity(8)
-        let a11y = exten.ui.A11yTree.with_capacity(32)
-        let tab_labels: Vec<str> = ["Home", "Activity", "Settings"]
+        let a11y = exten.ui.A11yTree.with_capacity(64)
+        let grid_rects: Vec<exten.ui.UiRect> = Vec.with_capacity(24)
+        let menu_items: Vec<str> = ["Virtual list (1,000)", "Responsive grid", "3-column grid"]
 
         let input = exten.input.InputState.new()
         let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
@@ -81,11 +68,12 @@ pub fn main() -> u8 {
         let show_guides: bool = true
         let font_scale: f32 = 1.0
 
-        let active_tab: u32 = 0
-        let modal = exten.ui.ModalDialog.closed()
-        let sheet = exten.ui.BottomSheet.closed(228.0)
-        let toast = exten.ui.ToastState.hidden()
-        let toast_msg = "Draft deleted"
+        let dropdown = exten.ui.DropdownMenu.new(0)
+        let v_scroll = exten.ui.ScrollingFrame.vertical()
+        let v_list = exten.ui.VirtualList.new(1000, 52.0)
+        let tile_count: u64 = 16
+        let drag_vy: f32 = 0.0
+        let dragging_list: bool = false
 
         let was_touching: bool = false
         let last_ns = std.perf.now_ns()
@@ -99,7 +87,7 @@ pub fn main() -> u8 {
             let my: f32 = 0.0
             let buttons: u8 = 0
 
-            let busy = touch.is_down() || modal.is_active() || sheet.is_active() || toast.is_active()
+            let busy = touch.is_down() || v_scroll.is_active() || dropdown.is_active()
             if busy {
                 exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
             } else {
@@ -137,7 +125,7 @@ pub fn main() -> u8 {
                 just_clicked: input.left_just_clicked(),
             }
 
-            // Host DevTools toolbar (flat graphite, sentence case, no strokes).
+            // Host DevTools toolbar.
             let host_theme = exten.ui.UiTheme.dark(exten.ui.UiMetrics.default())
             let btn_dev = exten.ui.UiRect.new(16.0, 12.0, 220.0, 36.0)
             let btn_ori = exten.ui.UiRect.new(248.0, 12.0, 148.0, 36.0)
@@ -146,8 +134,10 @@ pub fn main() -> u8 {
 
             if exten.ui.hit_test_button(btn_dev, ptr) {
                 preset = preset.next()
+                v_scroll.scroll_to(0.0, 0.0)
             } else if exten.ui.hit_test_button(btn_ori, ptr) {
                 landscape = !landscape
+                v_scroll.scroll_to(0.0, 0.0)
             } else if exten.ui.hit_test_button(btn_saf, ptr) {
                 show_guides = !show_guides
             } else if exten.ui.hit_test_button(btn_fnt, ptr) {
@@ -173,24 +163,36 @@ pub fn main() -> u8 {
                 0.0,
             )
             let screen_root = exten.ui.ScreenRoot.new(vp.screen, insets, m)
-            let safe = screen_root.safe_rect()
-            let r_top = exten.ui.top_bar_rect(safe, m)
-            let r_bot = exten.ui.bottom_nav_rect(safe, m)
+            let content = screen_root.content_rect(exten.ui.UIPadding.all(16.0))
 
-            let pad = m.dp(16.0)
-            let row_h = m.dp(56.0)
-            let r_caption = exten.ui.UiRect.new(safe.x + pad, r_top.y + r_top.h + pad, safe.w - pad * 2.0, m.dp(24.0))
-            let r_card = exten.ui.UiRect.new(safe.x + pad, r_caption.y + r_caption.h + m.dp(12.0), safe.w - pad * 2.0, row_h * 3.0)
+            let header_h = m.dp(28.0)
+            let gap_md = m.dp(12.0)
+            let gap_lg = m.dp(16.0)
+            let trigger_h = m.min_touch_target()
 
-            let top_act_sz = m.sp(13.0)
-            let top_act_w = exten.font.measure_text(font_atlas, "Toast", top_act_sz) + m.dp(24.0)
-            let r_top_action = exten.ui.UiRect.new(r_top.x + r_top.w - pad - top_act_w, r_top.y + (r_top.h - m.dp(34.0)) * 0.5, top_act_w, m.dp(34.0))
+            let r_header = exten.ui.UiRect.new(content.x, content.y, content.w, header_h)
+            let r_trigger = exten.ui.UiRect.new(content.x, r_header.y + r_header.h + gap_md, content.w, trigger_h)
+            let vp_y = r_trigger.y + r_trigger.h + gap_lg
+            let vp_h_raw = content.y + content.h - vp_y
+            let vp_h = if vp_h_raw > m.dp(60.0) { vp_h_raw } else { m.dp(60.0) }
+            let r_viewport = exten.ui.UiRect.new(content.x, vp_y, content.w, vp_h)
+            let r_clip = exten.ui.UiRect.new(r_viewport.x + 1.0, r_viewport.y + 1.0, r_viewport.w - 2.0, r_viewport.h - 2.0)
 
-            let r_sheet = sheet.sheet_rect(vp.screen, m)
-            let r_modal_layout = exten.ui.compute_modal_layout(vp.screen, m, modal.anim_t)
-            let r_toast = exten.ui.toast_rect(safe, 68.0, m, toast.anim_t)
+            let r_menu = exten.ui.dropdown_menu_rect(r_trigger, menu_items.len(), m, dropdown.anim_t)
 
-            // Translate mouse into simulated Android touch events inside `vp.screen`.
+            let grid_cfg = if dropdown.selected == 1 {
+                exten.ui.UIGridLayout.responsive(140.0, 12.0, 92.0)
+            } else {
+                exten.ui.UIGridLayout.fixed(3, 10.0, 84.0)
+            }
+            let content_h = if dropdown.selected == 0 {
+                v_list.content_height_px(m)
+            } else {
+                exten.ui.compute_grid_layout(r_viewport, grid_cfg, tile_count, m, mut grid_rects)
+            }
+            v_scroll.set_bounds(r_clip.w, r_clip.h, r_clip.w, content_h)
+
+            // Translate mouse into simulated Android touch events.
             touch.begin_frame(dt)
             let in_phone = vp.contains_host(input.mouse.x, input.mouse.y)
             let px = vp.host_to_phone_x(input.mouse.x)
@@ -199,86 +201,61 @@ pub fn main() -> u8 {
             if ptr.just_clicked && in_phone {
                 touch.feed_down(1, px, py)
                 was_touching = true
-                if sheet.open && r_sheet.contains(input.mouse.x, input.mouse.y) {
-                    sheet.begin_drag()
+                drag_vy = 0.0
+                if !dropdown.open && r_viewport.contains(input.mouse.x, input.mouse.y) {
+                    dragging_list = true
+                    v_scroll.begin_drag()
+                } else {
+                    dragging_list = false
                 }
             } else if was_touching && ptr.down {
                 touch.feed_move(1, px, py, dt)
             } else if was_touching && !ptr.down {
                 touch.feed_up(1, px, py)
                 was_touching = false
-                if sheet.dragging {
-                    sheet.end_drag(m)
+                if dragging_list {
+                    v_scroll.end_drag(0.0, drag_vy)
+                    dragging_list = false
                 }
             }
 
-            if touch.gestures.dragging && sheet.dragging {
-                sheet.apply_drag(touch.gestures.drag_dy * vp.scale)
+            if touch.gestures.dragging && dragging_list {
+                let gdy = touch.gestures.drag_dy * vp.scale
+                let ivy = gdy / dt
+                drag_vy = drag_vy * 0.4 + ivy * 0.6
+                v_scroll.apply_drag(0.0, gdy, m)
             }
 
             if touch.gestures.tapped {
                 let tap_hx = vp.phone_to_host_x(touch.gestures.tap_x)
                 let tap_hy = vp.phone_to_host_y(touch.gestures.tap_y)
-
-                if modal.open {
-                    if r_modal_layout.confirm_btn.contains(tap_hx, tap_hy) {
-                        modal.dismiss()
-                        toast_msg = "Draft deleted"
-                        toast.show_with_action(3.5)
-                    } else if r_modal_layout.cancel_btn.contains(tap_hx, tap_hy) || !r_modal_layout.card.contains(tap_hx, tap_hy) {
-                        modal.dismiss()
-                    }
-                } else if sheet.open {
-                    if !r_sheet.contains(tap_hx, tap_hy) {
-                        sheet.dismiss()
-                    } else {
-                        let s_btn1 = exten.ui.UiRect.new(r_sheet.x + pad, r_sheet.y + m.dp(40.0), r_sheet.w - pad * 2.0, m.dp(52.0))
-                        let s_btn2 = exten.ui.UiRect.new(r_sheet.x + pad, s_btn1.y + s_btn1.h + m.dp(12.0), r_sheet.w - pad * 2.0, m.dp(52.0))
-                        if s_btn1.contains(tap_hx, tap_hy) {
-                            sheet.dismiss()
-                            toast_msg = "Link copied"
-                            toast.show(2.5)
-                        } else if s_btn2.contains(tap_hx, tap_hy) {
-                            sheet.dismiss()
-                            modal.show()
+                if dropdown.open {
+                    if r_menu.contains(tap_hx, tap_hy) {
+                        for i in 0..menu_items.len() {
+                            if exten.ui.dropdown_item_rect(r_menu, i, m).contains(tap_hx, tap_hy) {
+                                dropdown.select(i.to_u32())
+                                v_scroll.scroll_to(0.0, 0.0)
+                                break
+                            }
                         }
-                    }
-                } else if toast.visible && toast.has_action && r_toast.contains(tap_hx, tap_hy) {
-                    toast.dismiss()
-                    toast_msg = "Restored"
-                    toast.show(2.0)
-                } else if m.ensure_touch_rect(r_top_action).contains(tap_hx, tap_hy) {
-                    toast_msg = "Saved changes"
-                    toast.show_with_action(3.5)
-                } else if r_bot.contains(tap_hx, tap_hy) {
-                    for ti in 0..3u32 {
-                        let tr = exten.ui.bottom_nav_tab_rect(r_bot, ti, 3)
-                        if tr.contains(tap_hx, tap_hy) {
-                            active_tab = ti
-                            break
-                        }
-                    }
-                } else if r_card.contains(tap_hx, tap_hy) {
-                    let row_idx = ((tap_hy - r_card.y) / row_h).to_u64()
-                    if row_idx == 0 {
-                        modal.show()
-                    } else if row_idx == 1 {
-                        sheet.show()
                     } else {
-                        toast_msg = "Saved changes"
-                        toast.show_with_action(3.5)
+                        dropdown.close()
                     }
+                } else if r_trigger.contains(tap_hx, tap_hy) {
+                    dropdown.toggle()
                 }
             }
 
-            let _ = modal.tick(dt)
-            let _ = sheet.tick(dt)
-            let _ = toast.tick(dt)
+            let _ = dropdown.tick(dt)
+            let _ = v_scroll.tick(dt)
+            let vis = v_list.visible_range(v_scroll.offset_y, r_clip.h, m)
 
             // Build draw lists.
             a11y.clear()
             dl_chrome.clear()
             dl_phone.clear()
+            dl_scroll.clear()
+            dl_menu.clear()
             dl_overlay.clear()
             clip_stack.clear()
 
@@ -296,73 +273,91 @@ pub fn main() -> u8 {
 
             exten.mobile_sim.draw_phone_bezel(mut dl_chrome, vp, profile)
 
-            // 2. ScreenRoot bars + TopBar + BottomNavBar.
+            // 2. ScreenRoot bars + Header + Dropdown trigger.
             exten.ui.draw_screen_root_bars(mut dl_phone, screen_root, theme)
-            let _ = exten.ui.draw_top_bar(mut dl_phone, font_atlas, r_top, "Workspace", "Toast", theme, mut a11y)
-
-            let cap_sz = m.sp(13.0)
-            let cap_txt = "Active tab: ${tab_title(active_tab)}"
+            let title_sz = m.sp(20.0)
+            let meta_sz = m.sp(12.5)
             exten.ui.draw_label(
-                mut dl_phone, font_atlas, cap_txt,
-                r_caption.x, r_caption.y + (r_caption.h - cap_sz) * 0.5, cap_sz,
+                mut dl_phone, font_atlas, "Browse",
+                r_header.x, r_header.y + (r_header.h - title_sz) * 0.5, title_sz,
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+            )
+            let stat_txt = if dropdown.selected == 0 {
+                "${vis.count()} / 1000 rows"
+            } else {
+                let cols = exten.ui.resolve_grid_columns(r_viewport.w, grid_cfg, m)
+                "$cols cols / $tile_count tiles"
+            }
+            let stat_w = exten.font.measure_text(font_atlas, stat_txt, meta_sz)
+            exten.ui.draw_label(
+                mut dl_phone, font_atlas, stat_txt,
+                r_header.x + r_header.w - stat_w, r_header.y + (r_header.h - meta_sz) * 0.5, meta_sz,
                 theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
             )
 
-            let card_rad = m.dp(theme.radius_lg)
-            exten.ui.draw_rounded_panel(mut dl_phone, r_card, card_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
-            exten.ui.draw_stroke(mut dl_phone, r_card, card_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+            let sel_idx = dropdown.selected.to_u64()
+            exten.ui.draw_dropdown_trigger(mut dl_phone, font_atlas, r_trigger, menu_items[sel_idx], dropdown, theme, mut a11y)
 
+            let card_rad = m.dp(theme.radius_lg)
             let row_sz = m.sp(14.0)
-            for ri in 0..3u64 {
-                let ry = r_card.y + row_h * ri.to_f32()
-                exten.ui.draw_label(
-                    mut dl_phone, font_atlas, menu_row_label(ri),
-                    r_card.x + pad, ry + (row_h - row_sz) * 0.5, row_sz,
-                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+            let pad_x = m.dp(16.0)
+
+            // 3. Scrollable VirtualList or UIGridLayout content.
+            if dropdown.selected == 0 {
+                exten.ui.draw_rounded_panel(mut dl_phone, r_viewport, card_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+                exten.ui.draw_stroke(mut dl_phone, r_viewport, card_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+
+                for i in vis.first..vis.last {
+                    let rr = v_list.row_rect(r_clip, v_scroll.offset_y, i, m)
+                    let row_num = i + 1
+                    let title = "Item $row_num"
+                    let meta = "Row #$row_num"
+                    let meta_w = exten.font.measure_text(font_atlas, meta, meta_sz)
+                    exten.ui.draw_label(
+                        mut dl_scroll, font_atlas, title,
+                        rr.x + pad_x, rr.y + (rr.h - row_sz) * 0.5, row_sz,
+                        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                    )
+                    exten.ui.draw_label(
+                        mut dl_scroll, font_atlas, meta,
+                        rr.x + rr.w - pad_x - meta_w, rr.y + (rr.h - meta_sz) * 0.5, meta_sz,
+                        theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
+                    )
+                    if i + 1 < v_list.total_items {
+                        dl_scroll.push_rect(
+                            exten.ui.UiRect.new(rr.x, rr.y + rr.h - 1.0, rr.w, 1.0),
+                            theme.border.r, theme.border.g, theme.border.b, 1.0,
+                        )
+                    }
+                }
+                exten.ui.draw_scrollbar_v(
+                    mut dl_scroll, v_scroll, r_clip, m,
+                    exten.ui.UiColor.rgba(0.631, 0.631, 0.667, 0.45),
                 )
-                if ri + 1 < 3u64 {
-                    dl_phone.push_rect(
-                        exten.ui.UiRect.new(r_card.x, ry + row_h - 1.0, r_card.w, 1.0),
-                        theme.border.r, theme.border.g, theme.border.b, 1.0,
+            } else {
+                let tile_rad = m.dp(theme.radius_md)
+                for i in 0..grid_rects.len() {
+                    let base = grid_rects[i]
+                    let tr = exten.ui.UiRect.new(base.x, base.y - v_scroll.offset_y, base.w, base.h)
+                    if tr.y + tr.h < r_clip.y || tr.y > r_clip.y + r_clip.h {
+                        continue
+                    }
+                    exten.ui.draw_rounded_panel(mut dl_scroll, tr, tile_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+                    exten.ui.draw_stroke(mut dl_scroll, tr, tile_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+                    let num = i + 1
+                    let lbl = "Tile $num"
+                    let lw = exten.font.measure_text(font_atlas, lbl, row_sz)
+                    exten.ui.draw_label(
+                        mut dl_scroll, font_atlas, lbl,
+                        tr.x + (tr.w - lw) * 0.5, tr.y + (tr.h - row_sz) * 0.5, row_sz,
+                        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
                     )
                 }
             }
 
-            exten.ui.draw_bottom_nav_bar(mut dl_phone, font_atlas, r_bot, tab_labels.view_of(), active_tab, theme, mut a11y)
-
-            // 3. Overlays: Toast, BottomSheet, ModalDialog.
-            if toast.is_visible() {
-                let _ = exten.ui.draw_toast(mut dl_phone, font_atlas, r_toast, toast, toast_msg, "Undo", theme, mut a11y)
-            }
-
-            if sheet.is_visible() {
-                let s_inner = exten.ui.draw_bottom_sheet_chrome(mut dl_phone, vp.screen, sheet, theme)
-                let s_btn1 = exten.ui.UiRect.new(s_inner.x, s_inner.y + m.dp(16.0), s_inner.w, m.dp(52.0))
-                let s_btn2 = exten.ui.UiRect.new(s_inner.x, s_btn1.y + s_btn1.h + m.dp(12.0), s_inner.w, m.dp(52.0))
-                exten.ui.draw_rounded_panel(mut dl_phone, s_btn1, m.dp(theme.radius_md), theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
-                exten.ui.draw_label(
-                    mut dl_phone, font_atlas, "Copy link",
-                    s_btn1.x + pad, s_btn1.y + (s_btn1.h - row_sz) * 0.5, row_sz,
-                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-                )
-                exten.ui.draw_rounded_panel(mut dl_phone, s_btn2, m.dp(theme.radius_md), theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
-                exten.ui.draw_label(
-                    mut dl_phone, font_atlas, "Delete draft",
-                    s_btn2.x + pad, s_btn2.y + (s_btn2.h - row_sz) * 0.5, row_sz,
-                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-                )
-            }
-
-            if modal.is_visible() {
-                let mc = exten.ui.ModalContent {
-                    title: "Delete draft",
-                    message: "This cannot be undone",
-                    cancel_label: "Cancel",
-                    confirm_label: "Delete",
-                }
-                let _ = exten.ui.draw_modal_dialog(
-                    mut dl_phone, font_atlas, vp.screen, modal, mc, theme, mut a11y,
-                )
+            // 4. Dropdown menu overlay.
+            if dropdown.is_visible() {
+                exten.ui.draw_dropdown_menu(mut dl_menu, font_atlas, r_menu, menu_items.view_of(), dropdown, theme, mut a11y)
             }
 
             exten.mobile_sim.draw_safe_area_overlay(mut dl_overlay, vp, profile, show_guides)
@@ -375,6 +370,17 @@ pub fn main() -> u8 {
             let phone_clip = clip_stack.push(vp.screen)
             exten.gpu_metal.set_rounded_clip(phone_clip.x, phone_clip.y, phone_clip.w, phone_clip.h, profile.corner_radius * vp.scale)
             exten.gpu_metal.submit_ui(dl_phone.quads.view_of())
+
+            let list_clip = clip_stack.push(r_clip)
+            let clip_rad = if dropdown.selected == 0 { card_rad } else { 0.0 }
+            exten.gpu_metal.set_rounded_clip(list_clip.x, list_clip.y, list_clip.w, list_clip.h, clip_rad)
+            exten.gpu_metal.submit_ui(dl_scroll.quads.view_of())
+            let _ = clip_stack.pop()
+
+            if dropdown.is_visible() {
+                exten.gpu_metal.set_rounded_clip(phone_clip.x, phone_clip.y, phone_clip.w, phone_clip.h, profile.corner_radius * vp.scale)
+                exten.gpu_metal.submit_ui(dl_menu.quads.view_of())
+            }
 
             exten.gpu_metal.reset_scissor()
             exten.gpu_metal.submit_ui(dl_overlay.quads.view_of())

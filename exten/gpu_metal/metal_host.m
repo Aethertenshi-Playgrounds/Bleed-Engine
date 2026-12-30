@@ -345,6 +345,8 @@ static float g_mouse_dx = 0.0f;
 static float g_mouse_dy = 0.0f;
 static bool g_left_down = false;
 static bool g_right_down = false;
+static bool g_left_click_latch = false;
+static bool g_right_click_latch = false;
 static bool g_should_close = false;
 static bool g_resized = false;
 static double g_last_input_ts = 0.0;
@@ -415,6 +417,7 @@ static int map_macos_keycode(unsigned short code) {
 - (void)mouseDown:(NSEvent *)event {
     [self updateCursorPos:event];
     g_left_down = true;
+    g_left_click_latch = true;
     g_last_input_ts = event.timestamp;
     g_input_pending = true;
 }
@@ -424,7 +427,7 @@ static int map_macos_keycode(unsigned short code) {
     g_last_input_ts = event.timestamp;
     g_input_pending = true;
 }
-- (void)rightMouseDown:(NSEvent *)event { [self updateCursorPos:event]; g_right_down = true; }
+- (void)rightMouseDown:(NSEvent *)event { [self updateCursorPos:event]; g_right_down = true; g_right_click_latch = true; }
 - (void)rightMouseUp:(NSEvent *)event { [self updateCursorPos:event]; g_right_down = false; }
 - (void)mouseDragged:(NSEvent *)event {
     [self updateCursorPos:event];
@@ -726,6 +729,10 @@ bool bleed_window_init(uint32_t width, uint32_t height, const char *title) {
         [g_view setFrameSize:g_view.frame.size];
         [NSApp activateIgnoringOtherApps:YES];
         g_should_close = false;
+        g_left_down = false;
+        g_right_down = false;
+        g_left_click_latch = false;
+        g_right_click_latch = false;
         return true;
     }
 }
@@ -749,8 +756,10 @@ void bleed_window_poll(uint8_t *keys_out, size_t keys_len, float *dx_out, float 
         g_mouse_dx = 0.0f;
         g_mouse_dy = 0.0f;
         if (buttons_out) {
-            *buttons_out = (uint8_t)((g_left_down ? 1 : 0) | (g_right_down ? 2 : 0));
+            *buttons_out = (uint8_t)(((g_left_down || g_left_click_latch) ? 1 : 0) | ((g_right_down || g_right_click_latch) ? 2 : 0));
         }
+        g_left_click_latch = false;
+        g_right_click_latch = false;
     }
 }
 
@@ -789,8 +798,10 @@ bool bleed_window_wait_poll(double timeout_sec, uint8_t *keys_out, size_t keys_l
         g_mouse_dx = 0.0f;
         g_mouse_dy = 0.0f;
         if (buttons_out) {
-            *buttons_out = (uint8_t)((g_left_down ? 1 : 0) | (g_right_down ? 2 : 0));
+            *buttons_out = (uint8_t)(((g_left_down || g_left_click_latch) ? 1 : 0) | ((g_right_down || g_right_click_latch) ? 2 : 0));
         }
+        g_left_click_latch = false;
+        g_right_click_latch = false;
         return got_event || g_should_close || g_resized;
     }
 }
@@ -843,6 +854,10 @@ void bleed_window_shutdown(void) {
             atomic_store(&g_images[i].state, 0);
         }
         g_bound_ui_image = 0;
+        g_left_down = false;
+        g_right_down = false;
+        g_left_click_latch = false;
+        g_right_click_latch = false;
         g_ui_atlas = nil;
         g_backdrop_fallback = nil;
         g_scene_tex = nil;

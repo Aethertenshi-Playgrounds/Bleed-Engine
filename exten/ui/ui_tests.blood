@@ -630,3 +630,55 @@ test "top bar and bottom nav bar compute tab rects" {
     assert (tab1.x - 130.0).abs() < 0.01
     assert (tab1.w - 130.0).abs() < 0.01
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_virtual_and_grid(
+    vl: VirtualList,
+    container: UiRect,
+    cfg: UIGridLayout,
+    m: UiMetrics,
+    mut out: Vec<UiRect>,
+) -> VisibleRange {
+    let _ = compute_grid_layout(container, cfg, 6, m, mut out)
+    vl.visible_range(2400.0, 400.0, m)
+}
+
+test "dropdown menu toggles selects and computes item rects" {
+    let m = UiMetrics.default()
+    let dm = DropdownMenu.new(0)
+    assert !dm.open
+    dm.toggle()
+    assert dm.open
+    for _ in 0..60 {
+        let _ = dm.tick(0.016)
+    }
+    assert dm.anim_t == 1.0
+
+    let anchor = UiRect.new(16.0, 60.0, 300.0, 48.0)
+    let menu_r = dropdown_menu_rect(anchor, 3, m, dm.anim_t)
+    assert menu_r.h == 144.0
+    let item1 = dropdown_item_rect(menu_r, 1, m)
+    assert item1.y == menu_r.y + 48.0
+
+    dm.select(2)
+    assert !dm.open
+    assert dm.selected == 2
+}
+
+test "virtual list and grid layout compute with zero heap allocs" {
+    let m = UiMetrics.default()
+    let vl = VirtualList.new(10000, 48.0)
+    assert vl.content_height_px(m) == 480000.0
+
+    let out: Vec<UiRect> = Vec.with_capacity(8)
+    let cfg = UIGridLayout.responsive(140.0, 12.0, 80.0)
+    let container = UiRect.new(0.0, 0.0, 320.0, 600.0)
+    assert resolve_grid_columns(container.w, cfg, m) == 2
+
+    let vr = run_zero_alloc_virtual_and_grid(vl, container, cfg, m, mut out)
+    assert vr.first == 49
+    assert vr.count() <= 12
+    assert out.len() == 6
+    assert out[1].x > out[0].x
+    assert out[2].y > out[0].y
+}
