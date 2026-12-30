@@ -1,17 +1,93 @@
 namespace mobile_preview
 
-priv fn swipe_name(dir: exten.touch.SwipeDir) -> str {
-    match dir {
-        .None => "NONE"
-        .Left => "SWIPE LEFT"
-        .Right => "SWIPE RIGHT"
-        .Up => "SWIPE UP"
-        .Down => "SWIPE DOWN"
+priv fn draw_flat_toolbar_btn(
+    mut dl: exten.ui.UiDrawList,
+    atlas: exten.font.FontAtlas,
+    rect: exten.ui.UiRect,
+    label: str,
+    theme: exten.ui.UiTheme,
+    ptr: exten.ui.UiPointer,
+) -> bool {
+    let hovered = rect.contains(ptr.x, ptr.y)
+    let pressed = hovered && ptr.down
+    let bg = if pressed {
+        theme.accent_pressed
+    } else if hovered {
+        exten.ui.UiColor.rgba(0.180, 0.180, 0.200, 1.0)
+    } else {
+        theme.surface_alt
+    }
+    exten.ui.draw_rounded_panel(mut dl, rect, theme.radius_md, bg.r, bg.g, bg.b, bg.a)
+    let font_size: f32 = 14.0
+    let tw = exten.font.measure_text(atlas, label, font_size)
+    exten.ui.draw_label(
+        mut dl, atlas, label,
+        rect.x + (rect.w - tw) * 0.5,
+        rect.y + (rect.h - font_size) * 0.5,
+        font_size,
+        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+    )
+    hovered && ptr.just_clicked
+}
+
+priv fn chip_label(idx: u64) -> str {
+    match idx {
+        0 => "All"
+        1 => "Renderer"
+        2 => "Layout"
+        3 => "Input"
+        4 => "Audio"
+        _ => "Export"
+    }
+}
+
+priv fn chip_width(
+    atlas: exten.font.FontAtlas,
+    label: str,
+    font_sz: f32,
+    pad_x: f32,
+    min_w: f32,
+) -> f32 {
+    let w = exten.font.measure_text(atlas, label, font_sz) + pad_x * 2.0
+    if w > min_w { w } else { min_w }
+}
+
+priv fn row_title(idx: u64) -> str {
+    match idx {
+        0 => "Metal command queue"
+        1 => "Rounded clip stack"
+        2 => "Font atlas cache"
+        3 => "Touch gesture state"
+        4 => "Density metrics"
+        5 => "List layout engine"
+        6 => "Container padding"
+        7 => "Scrolling inertia"
+        8 => "Overscroll spring"
+        9 => "Nested drag handoff"
+        10 => "Accessibility tree"
+        _ => "Theme color tokens"
+    }
+}
+
+priv fn row_status(idx: u64) -> str {
+    match idx {
+        0 => "Active"
+        1 => "Ready"
+        2 => "Cached"
+        3 => "Active"
+        4 => "Scaled"
+        5 => "Ready"
+        6 => "Ready"
+        7 => "Active"
+        8 => "Tuned"
+        9 => "Ready"
+        10 => "Synced"
+        _ => "Dark"
     }
 }
 
 /// Interactive Chrome-DevTools-style mobile previewer running natively in Metal on macOS.
-/// Translates desktop mouse events into `exten.touch.TouchState` inside a simulated Android frame.
+/// Showcases P0 #4 `ScrollingFrame` following `skills/bleed-ui/SKILL.md`.
 pub fn main() -> u8 {
     provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow } {
         if !exten.gpu_metal.init(1120, 920, c"Bleed Engine - Mobile Preview") {
@@ -29,26 +105,14 @@ pub fn main() -> u8 {
             }
         }
 
-        let dl = exten.ui.UiDrawList.with_capacity(1024)
-        let dl_phone = exten.ui.UiDrawList.with_capacity(512)
-        let dl_clipped = exten.ui.UiDrawList.with_capacity(64)
+        let dl_chrome = exten.ui.UiDrawList.with_capacity(256)
+        let dl_phone = exten.ui.UiDrawList.with_capacity(256)
+        let dl_chips = exten.ui.UiDrawList.with_capacity(256)
+        let dl_list = exten.ui.UiDrawList.with_capacity(1024)
         let dl_overlay = exten.ui.UiDrawList.with_capacity(64)
         let clip_stack = exten.ui.ClipStack.with_capacity(8)
         let a11y = exten.ui.A11yTree.with_capacity(32)
-        let col_rects: Vec<exten.ui.UiRect> = Vec.with_capacity(8)
-        let row_rects: Vec<exten.ui.UiRect> = Vec.with_capacity(4)
-        let col_specs: Vec<exten.ui.ListItemSpec> = [
-            exten.ui.ListItemSpec.fixed_h(34.0),
-            exten.ui.ListItemSpec.fixed_h(52.0),
-            exten.ui.ListItemSpec.fixed_h(56.0),
-            exten.ui.ListItemSpec.fixed_h(112.0),
-        ]
-        let row_specs: Vec<exten.ui.ListItemSpec> = [
-            exten.ui.ListItemSpec.fill(1.0),
-            exten.ui.ListItemSpec.fill(1.0),
-            exten.ui.ListItemSpec.sized(96.0, 48.0),
-        ]
-        let align_mode: u8 = 0
+
         let input = exten.input.InputState.new()
         let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
         let touch = exten.touch.TouchState.new()
@@ -58,15 +122,18 @@ pub fn main() -> u8 {
         let show_guides: bool = true
         let font_scale: f32 = 1.0
 
-        let tap_count: u64 = 0
-        let long_press_count: u64 = 0
-        let last_gesture = "READY"
-        let scroll_y: f32 = 0.0
-        let scroll_spring = exten.anim.Spring.settled(0.0, 140.0, 22.0)
+        let active_chip: u64 = 0
+        let v_scroll = exten.ui.ScrollingFrame.vertical()
+        let h_scroll = exten.ui.ScrollingFrame.horizontal()
+        let drag_target: u8 = 0 // 0=none, 1=vertical list, 2=horizontal chip strip
+        let drag_vx: f32 = 0.0
+        let drag_vy: f32 = 0.0
 
         let was_touching: bool = false
         let last_ns = std.perf.now_ns()
-        let toolbar_h: f32 = 62.0
+        let toolbar_h: f32 = 60.0
+        let row_count: u64 = 12
+        let chip_count: u64 = 6
 
         while !core.Window.should_close() {
             input.begin_frame()
@@ -76,7 +143,7 @@ pub fn main() -> u8 {
             let my: f32 = 0.0
             let buttons: u8 = 0
 
-            let busy = touch.is_down() || scroll_spring.is_active()
+            let busy = touch.is_down() || v_scroll.is_active() || h_scroll.is_active()
             if busy {
                 exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
             } else {
@@ -114,21 +181,21 @@ pub fn main() -> u8 {
                 just_clicked: input.left_just_clicked(),
             }
 
-            // DevTools toolbar buttons (host coordinates)
-            let btn_dev = exten.ui.UiRect.new(18.0, 12.0, 270.0, 38.0)
-            let btn_ori = exten.ui.UiRect.new(300.0, 12.0, 220.0, 38.0)
-            let btn_saf = exten.ui.UiRect.new(532.0, 12.0, 200.0, 38.0)
-            let btn_fnt = exten.ui.UiRect.new(744.0, 12.0, 190.0, 38.0)
+            // Host DevTools toolbar (flat graphite, sentence case, no strokes).
+            let host_theme = exten.ui.UiTheme.dark(exten.ui.UiMetrics.default())
+            let btn_dev = exten.ui.UiRect.new(16.0, 12.0, 220.0, 36.0)
+            let btn_ori = exten.ui.UiRect.new(248.0, 12.0, 148.0, 36.0)
+            let btn_saf = exten.ui.UiRect.new(408.0, 12.0, 148.0, 36.0)
+            let btn_fnt = exten.ui.UiRect.new(568.0, 12.0, 132.0, 36.0)
 
             if exten.ui.hit_test_button(btn_dev, ptr) {
                 preset = preset.next()
+                v_scroll.scroll_to(0.0, 0.0)
+                h_scroll.scroll_to(0.0, 0.0)
             } else if exten.ui.hit_test_button(btn_ori, ptr) {
                 landscape = !landscape
-                scroll_y = 0.0
-                scroll_spring.value = 0.0
-                scroll_spring.target = 0.0
-                scroll_spring.velocity = 0.0
-                scroll_spring.active = false
+                v_scroll.scroll_to(0.0, 0.0)
+                h_scroll.scroll_to(0.0, 0.0)
             } else if exten.ui.hit_test_button(btn_saf, ptr) {
                 show_guides = !show_guides
             } else if exten.ui.hit_test_button(btn_fnt, ptr) {
@@ -143,6 +210,55 @@ pub fn main() -> u8 {
 
             let profile = exten.mobile_sim.DeviceProfile.from_preset(preset, landscape)
             let vp = exten.mobile_sim.SimViewport.compute(host_w, host_h, toolbar_h, profile)
+            let theme = exten.ui.UiTheme.dark(exten.ui.UiMetrics { density: vp.scale, font_scale })
+            let m = theme.metrics
+
+            // Layout inside the phone screen on a symmetric 4dp grid.
+            let phone_pad = exten.ui.UIPadding.only(
+                profile.safe.top + 16.0,
+                profile.safe.right + 16.0,
+                profile.safe.bottom + 16.0,
+                profile.safe.left + 16.0,
+            )
+            let outer_logical = exten.ui.UiRect.new(0.0, 0.0, vp.logical_w, vp.logical_h)
+            let inner_logical = phone_pad.apply(outer_logical, exten.ui.UiMetrics.default())
+            let inner = vp.phone_to_host_rect(inner_logical)
+
+            let header_h = m.dp(28.0)
+            let gap_sm = m.dp(8.0)
+            let gap_md = m.dp(12.0)
+            let gap_lg = m.dp(16.0)
+            let track_h = m.dp(4.0)
+            let chip_h = m.dp(36.0)
+            let chip_gap = m.dp(8.0)
+            let reset_h = m.min_touch_target()
+
+            let r_header = exten.ui.UiRect.new(inner.x, inner.y, inner.w, header_h)
+            let r_progress = exten.ui.UiRect.new(inner.x, r_header.y + r_header.h + gap_sm, inner.w, track_h)
+            let r_chips = exten.ui.UiRect.new(inner.x, r_progress.y + r_progress.h + gap_md, inner.w, chip_h)
+            let r_reset = exten.ui.UiRect.new(inner.x, inner.y + inner.h - reset_h, inner.w, reset_h)
+
+            let card_y = r_chips.y + r_chips.h + gap_md
+            let card_h_raw = r_reset.y - gap_lg - card_y
+            let card_h = if card_h_raw > m.dp(56.0) { card_h_raw } else { m.dp(56.0) }
+            let r_card = exten.ui.UiRect.new(inner.x, card_y, inner.w, card_h)
+            let r_card_clip = exten.ui.UiRect.new(r_card.x + 1.0, r_card.y + 1.0, r_card.w - 2.0, r_card.h - 2.0)
+
+            let row_h = m.dp(52.0)
+            let list_content_h = row_h * row_count.to_f32()
+            v_scroll.set_bounds(r_card_clip.w, r_card_clip.h, r_card_clip.w, list_content_h)
+
+            let chip_pad_x = m.dp(16.0)
+            let chip_min_w = m.dp(56.0)
+            let chip_font_sz = m.sp(13.0)
+            let chips_content_w: f32 = 0.0
+            for ci in 0..chip_count {
+                chips_content_w += chip_width(font_atlas, chip_label(ci), chip_font_sz, chip_pad_x, chip_min_w)
+                if ci + 1 < chip_count {
+                    chips_content_w += chip_gap
+                }
+            }
+            h_scroll.set_bounds(r_chips.w, r_chips.h, chips_content_w, r_chips.h)
 
             // Translate mouse into simulated Android touch events inside `vp.screen`.
             touch.begin_frame(dt)
@@ -153,209 +269,237 @@ pub fn main() -> u8 {
             if ptr.just_clicked && in_phone {
                 touch.feed_down(1, px, py)
                 was_touching = true
+                drag_vx = 0.0
+                drag_vy = 0.0
+                if r_chips.contains(input.mouse.x, input.mouse.y) {
+                    drag_target = 2
+                    h_scroll.begin_drag()
+                } else if r_card.contains(input.mouse.x, input.mouse.y) {
+                    drag_target = 1
+                    v_scroll.begin_drag()
+                } else {
+                    drag_target = 0
+                }
             } else if was_touching && ptr.down {
                 touch.feed_move(1, px, py, dt)
             } else if was_touching && !ptr.down {
                 touch.feed_up(1, px, py)
                 was_touching = false
+                if drag_target == 2 {
+                    h_scroll.end_drag(drag_vx, 0.0)
+                } else if drag_target == 1 {
+                    v_scroll.end_drag(0.0, drag_vy)
+                }
+                drag_target = 0
             }
 
-            // Mobile app state driven ONLY by `exten.touch.TouchState`.
-            let pad_x = profile.safe.left + 20.0
-            let content_w = profile.width - profile.safe.left - profile.safe.right - 40.0
-            let top_y = profile.safe.top + 28.0
-            let tap_btn_logical = exten.ui.UiRect.new(pad_x, top_y + 52.0, content_w, 56.0)
+            if touch.gestures.dragging {
+                let gdx = touch.gestures.drag_dx * vp.scale
+                let gdy = touch.gestures.drag_dy * vp.scale
+                let ivx = gdx / dt
+                let ivy = gdy / dt
+                drag_vx = drag_vx * 0.4 + ivx * 0.6
+                drag_vy = drag_vy * 0.4 + ivy * 0.6
 
-            if touch.gestures.tapped {
-                if tap_btn_logical.contains(touch.gestures.tap_x, touch.gestures.tap_y) {
-                    tap_count += 1
-                    last_gesture = "TAP BUTTON"
-                } else {
-                    last_gesture = "TAP"
+                if drag_target == 2 {
+                    h_scroll.apply_drag(gdx, 0.0, m)
+                } else if drag_target == 1 {
+                    v_scroll.apply_drag(0.0, gdy, m)
                 }
             }
-            if touch.gestures.long_pressed {
-                long_press_count += 1
-                last_gesture = "LONG PRESS"
-            }
-            if touch.gestures.dragging {
-                scroll_y += touch.gestures.drag_dy
-                if scroll_y > 120.0 { scroll_y = 120.0 }
-                if scroll_y < -200.0 { scroll_y = -200.0 }
-                scroll_spring.value = scroll_y
-                scroll_spring.active = false
-                last_gesture = "DRAGGING"
-            }
-            if !(touch.gestures.swipe is .None) {
-                last_gesture = swipe_name(touch.gestures.swipe)
-                let flick_target = scroll_y + touch.gestures.swipe_vy * 0.18
-                let clamped = if flick_target > 0.0 { 0.0 } else if flick_target < -140.0 { -140.0 } else { flick_target }
-                scroll_spring.set_target(clamped)
-            } else if !touch.is_down() && (scroll_y > 0.0 || scroll_y < -140.0) {
-                let target = if scroll_y > 0.0 { 0.0 } else { -140.0 }
-                scroll_spring.set_target(target)
-            }
-            if scroll_spring.tick(dt) {
-                scroll_y = scroll_spring.value
-            }
-
-            // Paint host toolbar + simulated phone frame + mobile app UI (using theme tokens & UIPadding).
-            let theme = exten.ui.UiTheme.dark(exten.ui.UiMetrics { density: vp.scale, font_scale })
-            let m = theme.metrics
-            a11y.clear()
-
-            dl.clear()
-            dl_phone.clear()
-            dl_clipped.clear()
-            dl_overlay.clear()
-            clip_stack.clear()
-
-            dl.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
-            dl.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.5, host_w, 1.5), theme.border.r, theme.border.g, theme.border.b, 1.0)
-
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_dev, "DEVICE: ${preset.label()}", 15.0, ptr)
-            let ori_lbl = if landscape { "ORIENT: LANDSCAPE" } else { "ORIENT: PORTRAIT" }
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_ori, ori_lbl, 15.0, ptr)
-            let saf_lbl = if show_guides { "SAFE GUIDES: ON" } else { "SAFE GUIDES: OFF" }
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_saf, saf_lbl, 15.0, ptr)
-            let fnt_lbl = if font_scale < 1.1 { "FONT: 1.0x" } else if font_scale < 1.4 { "FONT: 1.25x" } else { "FONT: 1.5x" }
-            let _ = exten.ui.draw_button(mut dl, font_atlas, btn_fnt, fnt_lbl, 15.0, ptr)
-
-            exten.mobile_sim.draw_phone_bezel(mut dl, vp, profile)
-
-            let phone_pad = exten.ui.UIPadding.only(
-                profile.safe.top + 16.0,
-                profile.safe.right + 16.0,
-                profile.safe.bottom + 16.0,
-                profile.safe.left + 16.0,
-            )
-            let outer_logical = exten.ui.UiRect.new(0.0, 0.0, vp.logical_w, vp.logical_h)
-            let inner_logical = phone_pad.apply(outer_logical, exten.ui.UiMetrics.default())
-            let inner_host = vp.phone_to_host_rect(inner_logical)
-
-            let col_cfg = exten.ui.UIListLayout.column(12.0)
-            exten.ui.compute_list_layout(inner_host, col_cfg, col_specs.view_of(), m, mut col_rects)
-
-            let r_title = col_rects[0]
-            let r_tap = m.ensure_touch_rect(col_rects[1])
-            let r_row = col_rects[2]
-            let r_info = col_rects[3]
-
-            let row_align = if align_mode == 0 {
-                exten.ui.MainAlign.Start
-            } else if align_mode == 1 {
-                exten.ui.MainAlign.Center
-            } else {
-                exten.ui.MainAlign.SpaceBetween
-            }
-            let row_cfg = exten.ui.UIListLayout {
-                direction: .Row,
-                gap_dp: 8.0,
-                main_align: row_align,
-                cross_align: .Stretch,
-            }
-            exten.ui.compute_list_layout(r_row, row_cfg, row_specs.view_of(), m, mut row_rects)
 
             if touch.gestures.tapped {
                 let tap_hx = vp.phone_to_host_x(touch.gestures.tap_x)
                 let tap_hy = vp.phone_to_host_y(touch.gestures.tap_y)
-                if r_tap.contains(tap_hx, tap_hy) {
-                    tap_count += 1
-                    last_gesture = "TAP BUTTON"
-                } else if row_rects[2].contains(tap_hx, tap_hy) {
-                    align_mode = (align_mode + 1u8) % 3u8
-                    last_gesture = "ALIGN TOGGLE"
+                if r_reset.contains(tap_hx, tap_hy) {
+                    v_scroll.scroll_to(0.0, 0.0)
+                    h_scroll.scroll_to(0.0, 0.0)
+                } else if r_chips.contains(tap_hx, tap_hy) {
+                    let cx = r_chips.x - h_scroll.offset_x
+                    for ci in 0..chip_count {
+                        let cw = chip_width(font_atlas, chip_label(ci), chip_font_sz, chip_pad_x, chip_min_w)
+                        let cr = exten.ui.UiRect.new(cx, r_chips.y, cw, r_chips.h)
+                        if cr.contains(tap_hx, tap_hy) {
+                            active_chip = ci
+                            break
+                        }
+                        cx += cw + chip_gap
+                    }
                 }
             }
 
-            // Mobile app content inside `vp.screen` (clipped by hardware scissor!).
+            let _ = v_scroll.tick(dt)
+            let _ = h_scroll.tick(dt)
+
+            // Draw pass preparation.
+            a11y.clear()
+            dl_chrome.clear()
+            dl_phone.clear()
+            dl_chips.clear()
+            dl_list.clear()
+            dl_overlay.clear()
+            clip_stack.clear()
+
+            // 1. Host toolbar (flat surface + single 1px bottom divider).
+            dl_chrome.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), host_theme.surface.r, host_theme.surface.g, host_theme.surface.b, 1.0)
+            dl_chrome.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.0, host_w, 1.0), host_theme.border.r, host_theme.border.g, host_theme.border.b, 1.0)
+
+            let _ = draw_flat_toolbar_btn(mut dl_chrome, font_atlas, btn_dev, preset.label(), host_theme, ptr)
+            let ori_lbl = if landscape { "Landscape" } else { "Portrait" }
+            let _ = draw_flat_toolbar_btn(mut dl_chrome, font_atlas, btn_ori, ori_lbl, host_theme, ptr)
+            let saf_lbl = if show_guides { "Safe guides on" } else { "Safe guides off" }
+            let _ = draw_flat_toolbar_btn(mut dl_chrome, font_atlas, btn_saf, saf_lbl, host_theme, ptr)
+            let fnt_lbl = if font_scale < 1.1 { "Font 1.0x" } else if font_scale < 1.4 { "Font 1.25x" } else { "Font 1.5x" }
+            let _ = draw_flat_toolbar_btn(mut dl_chrome, font_atlas, btn_fnt, fnt_lbl, host_theme, ptr)
+
+            exten.mobile_sim.draw_phone_bezel(mut dl_chrome, vp, profile)
+
+            // 2. Phone content (unclipped inside phone bezel).
+            let title_sz = m.sp(20.0)
             exten.ui.draw_label(
-                mut dl_phone, font_atlas, "P0 #3: UICorner + Clip",
-                r_title.x, r_title.y, m.sp(19.0),
-                theme.accent_pressed.r, theme.accent_pressed.g, theme.accent_pressed.b, 1.0,
+                mut dl_phone, font_atlas, "Scrolling list",
+                r_header.x, r_header.y + (r_header.h - title_sz) * 0.5, title_sz,
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
             )
             a11y.push(exten.ui.A11yNode {
-                id: 1, role: .Text, label: "P0 #3: UICorner + Clip",
-                bounds: r_title, enabled: true, focused: false, checked: false,
+                id: 1, role: .Text, label: "Scrolling list",
+                bounds: r_header, enabled: true, focused: false, checked: false,
             })
 
-            // Touch-driven tap button (enforces 48dp minimum target).
+            let count_txt = "$row_count items"
+            let count_sz = m.sp(13.0)
+            let count_w = exten.font.measure_text(font_atlas, count_txt, count_sz)
+            exten.ui.draw_label(
+                mut dl_phone, font_atlas, count_txt,
+                r_header.x + r_header.w - count_w,
+                r_header.y + (r_header.h - count_sz) * 0.5, count_sz,
+                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
+            )
+
+            // Thin 4dp scroll progress bar.
+            let prog_r = r_progress.h * 0.5
+            exten.ui.draw_rounded_panel(mut dl_phone, r_progress, prog_r, theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+            let prog = v_scroll.progress_y()
+            let fill_w = r_progress.w * (0.08 + 0.92 * prog)
+            exten.ui.draw_rounded_panel(
+                mut dl_phone,
+                exten.ui.UiRect.new(r_progress.x, r_progress.y, fill_w, r_progress.h),
+                prog_r,
+                theme.accent.r, theme.accent.g, theme.accent.b, 1.0,
+            )
+
+            // Grouped card container (single quiet 1px hairline border, no strokes on rows).
+            let card_rad = m.dp(theme.radius_lg)
+            exten.ui.draw_rounded_panel(mut dl_phone, r_card, card_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+            exten.ui.draw_stroke(mut dl_phone, r_card, card_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+            a11y.push(exten.ui.A11yNode {
+                id: 2, role: .Container, label: "Scrollable item list",
+                bounds: r_card, enabled: true, focused: false, checked: false,
+            })
+
+            // Primary bottom CTA button (solid flat accent, no stroke).
             let tap_hx_cur = vp.phone_to_host_x(touch.x())
             let tap_hy_cur = vp.phone_to_host_y(touch.y())
-            let tap_pressed = touch.is_down() && r_tap.contains(tap_hx_cur, tap_hy_cur)
-            let btn_col = if tap_pressed { theme.accent_pressed } else { theme.accent }
-            let card_corner = exten.ui.UICorner.clipped(theme.radius_md)
-            exten.ui.draw_rounded_panel(mut dl_phone, r_tap, card_corner.radius_px(m), btn_col.r, btn_col.g, btn_col.b, 1.0)
-            exten.ui.draw_stroke(mut dl_phone, r_tap, card_corner.radius_px(m), 1.5, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 0.35)
-            let tap_txt = "TAP ME ($tap_count)"
-            let tap_sz = m.sp(16.0)
-            let tw = exten.font.measure_text(font_atlas, tap_txt, tap_sz)
+            let reset_pressed = touch.is_down() && r_reset.contains(tap_hx_cur, tap_hy_cur)
+            let reset_col = if reset_pressed { theme.accent_pressed } else { theme.accent }
+            exten.ui.draw_rounded_panel(mut dl_phone, r_reset, m.dp(theme.radius_md), reset_col.r, reset_col.g, reset_col.b, 1.0)
+            let reset_txt = "Reset scroll"
+            let reset_sz = m.sp(15.0)
+            let reset_tw = exten.font.measure_text(font_atlas, reset_txt, reset_sz)
             exten.ui.draw_label(
-                mut dl_phone, font_atlas, tap_txt,
-                r_tap.x + (r_tap.w - tw) * 0.5,
-                r_tap.y + (r_tap.h - tap_sz) * 0.5,
-                tap_sz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                mut dl_phone, font_atlas, reset_txt,
+                r_reset.x + (r_reset.w - reset_tw) * 0.5,
+                r_reset.y + (r_reset.h - reset_sz) * 0.5,
+                reset_sz,
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
             )
             a11y.push(exten.ui.A11yNode {
-                id: 2, role: .Button, label: tap_txt,
-                bounds: r_tap, enabled: true, focused: false, checked: false,
+                id: 3, role: .Button, label: reset_txt,
+                bounds: r_reset, enabled: true, focused: false, checked: false,
             })
 
-            // Nested UIListLayout.row demo: Fill(1) | Fill(1) | Fixed(96dp)
-            for ri in 0..row_rects.len() {
-                let rr = row_rects[ri]
-                let bg = if ri == 2 { theme.accent } else { theme.surface_alt }
-                exten.ui.draw_rounded_panel(mut dl_phone, rr, m.dp(theme.radius_sm), bg.r, bg.g, bg.b, 1.0)
-                exten.ui.draw_stroke(mut dl_phone, rr, m.dp(theme.radius_sm), 1.2, theme.border.r, theme.border.g, theme.border.b, 0.90)
-                let lbl = if ri == 0 { "Fill(1)" } else if ri == 1 { "Fill(1)" } else { "Fixed" }
-                let lsz = m.sp(13.0)
-                let lw = exten.font.measure_text(font_atlas, lbl, lsz)
+            // 3. Horizontal chip strip (clipped to r_chips, flat chips with no strokes).
+            let chip_rad = m.dp(theme.radius_sm)
+            let cx: f32 = r_chips.x - h_scroll.offset_x
+            for ci in 0..chip_count {
+                let lbl = chip_label(ci)
+                let tw = exten.font.measure_text(font_atlas, lbl, chip_font_sz)
+                let cw = chip_width(font_atlas, lbl, chip_font_sz, chip_pad_x, chip_min_w)
+                let cr = exten.ui.UiRect.new(cx, r_chips.y, cw, r_chips.h)
+                let is_active = ci == active_chip
+                let cbg = if is_active { theme.accent } else { theme.surface_alt }
+                let ctg = if is_active { theme.text_primary } else { theme.text_secondary }
+                exten.ui.draw_rounded_panel(mut dl_chips, cr, chip_rad, cbg.r, cbg.g, cbg.b, 1.0)
                 exten.ui.draw_label(
-                    mut dl_phone, font_atlas, lbl,
-                    rr.x + (rr.w - lw) * 0.5,
-                    rr.y + (rr.h - lsz) * 0.5,
-                    lsz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                    mut dl_chips, font_atlas, lbl,
+                    cr.x + (cr.w - tw) * 0.5,
+                    cr.y + (cr.h - chip_font_sz) * 0.5,
+                    chip_font_sz,
+                    ctg.r, ctg.g, ctg.b, 1.0,
                 )
+                cx += cw + chip_gap
             }
 
-            // Info card with nested UICorner.clipped(10dp) container clipping a wide overflowing banner.
-            let info_pad = exten.ui.UIPadding.all(14.0).apply(r_info, m)
-            exten.ui.draw_rounded_panel(mut dl_phone, r_info, card_corner.radius_px(m), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
-            exten.ui.draw_stroke(mut dl_phone, r_info, card_corner.radius_px(m), 1.2, theme.border.r, theme.border.g, theme.border.b, 1.0)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Clip ($last_gesture) - drag Y:",
-                info_pad.x, info_pad.y, m.sp(12.5),
-                theme.success.r, theme.success.g, theme.success.b, 1.0,
-            )
-            a11y.push(exten.ui.A11yNode {
-                id: 3, role: .Container, label: "Clipped demo container",
-                bounds: r_info, enabled: true, focused: false, checked: false,
-            })
-
-            // Intentionally oversized banner drawn inside nested scissor clip of `r_info`.
-            let overflow_bar = exten.ui.UiRect.new(info_pad.x - m.dp(40.0), info_pad.y + m.dp(34.0) + scroll_y * 0.35, r_info.w + m.dp(120.0), m.dp(38.0))
-            exten.ui.draw_rounded_panel(mut dl_clipped, overflow_bar, m.dp(theme.radius_sm), theme.accent.r, theme.accent.g, theme.accent.b, 0.85)
-            exten.ui.draw_label(
-                mut dl_clipped, font_atlas, "CLIPPED TO CARD & PHONE BOUNDS  >>>",
-                info_pad.x + m.dp(8.0), overflow_bar.y + m.dp(10.0), m.sp(12.0),
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+            // 4. Vertical scrolling rows (clipped to r_card_clip, separated by quiet 1px dividers).
+            let row_pad_x = m.dp(16.0)
+            let row_title_sz = m.sp(14.0)
+            let row_meta_sz = m.sp(12.5)
+            let base_y = r_card_clip.y - v_scroll.offset_y
+            for ri in 0..row_count {
+                let ry = base_y + row_h * ri.to_f32()
+                if ry + row_h < r_card_clip.y || ry > r_card_clip.y + r_card_clip.h {
+                    continue
+                }
+                let title = row_title(ri)
+                let meta = row_status(ri)
+                let meta_w = exten.font.measure_text(font_atlas, meta, row_meta_sz)
+                exten.ui.draw_label(
+                    mut dl_list, font_atlas, title,
+                    r_card_clip.x + row_pad_x,
+                    ry + (row_h - row_title_sz) * 0.5,
+                    row_title_sz,
+                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                )
+                exten.ui.draw_label(
+                    mut dl_list, font_atlas, meta,
+                    r_card_clip.x + r_card_clip.w - row_pad_x - meta_w,
+                    ry + (row_h - row_meta_sz) * 0.5,
+                    row_meta_sz,
+                    theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
+                )
+                if ri + 1 < row_count {
+                    dl_list.push_rect(
+                        exten.ui.UiRect.new(r_card_clip.x, ry + row_h - 1.0, r_card_clip.w, 1.0),
+                        theme.border.r, theme.border.g, theme.border.b, 1.0,
+                    )
+                }
+            }
+            exten.ui.draw_scrollbar_v(
+                mut dl_list, v_scroll, r_card_clip, m,
+                exten.ui.UiColor.rgba(0.631, 0.631, 0.667, 0.45),
             )
 
             exten.mobile_sim.draw_safe_area_overlay(mut dl_overlay, vp, profile, show_guides)
             exten.mobile_sim.draw_touch_cursor(mut dl_overlay, vp, touch, input.mouse.x, input.mouse.y)
 
-            exten.gpu_metal.begin_2d_frame(0.05, 0.06, 0.08)
-            // 1. Unclipped toolbar + bezel
-            exten.gpu_metal.submit_ui(dl.quads.view_of())
-            // 2. Clipped to rounded phone viewport
+            // Metal submission with nested rounded clips.
+            exten.gpu_metal.begin_2d_frame(0.035, 0.035, 0.043)
+            exten.gpu_metal.submit_ui(dl_chrome.quads.view_of())
+
             let phone_clip = clip_stack.push(vp.screen)
             exten.gpu_metal.set_rounded_clip(phone_clip.x, phone_clip.y, phone_clip.w, phone_clip.h, profile.corner_radius * vp.scale)
             exten.gpu_metal.submit_ui(dl_phone.quads.view_of())
-            // 3. Nested rounded clip to card bounds
-            let card_clip = clip_stack.push(exten.ui.UiRect.new(r_info.x + 1.5, r_info.y + 1.5, r_info.w - 3.0, r_info.h - 3.0))
-            exten.gpu_metal.set_rounded_clip(card_clip.x, card_clip.y, card_clip.w, card_clip.h, card_corner.radius_px(m))
-            exten.gpu_metal.submit_ui(dl_clipped.quads.view_of())
-            // 4. Unclipped safe-area guides + touch cursor
+
+            let chips_clip = clip_stack.push(r_chips)
+            exten.gpu_metal.set_scissor(chips_clip.x, chips_clip.y, chips_clip.w, chips_clip.h)
+            exten.gpu_metal.submit_ui(dl_chips.quads.view_of())
+            let _ = clip_stack.pop()
+
+            let list_clip = clip_stack.push(r_card_clip)
+            exten.gpu_metal.set_rounded_clip(list_clip.x, list_clip.y, list_clip.w, list_clip.h, card_rad)
+            exten.gpu_metal.submit_ui(dl_list.quads.view_of())
+            let _ = clip_stack.pop()
+
             exten.gpu_metal.reset_scissor()
             exten.gpu_metal.submit_ui(dl_overlay.quads.view_of())
             exten.gpu_metal.end_frame()

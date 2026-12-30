@@ -1,0 +1,343 @@
+namespace exten.ui
+
+/// Allowed scroll axes for a `ScrollingFrame`.
+@derive(Copy)
+pub enum ScrollAxis {
+    Vertical
+    Horizontal
+    Both
+}
+
+/// Tuning parameters for scroll inertia, overscroll resistance, and snap-back spring.
+@derive(Copy)
+pub struct ScrollConfig {
+    pub axis: ScrollAxis
+    pub friction: f32
+    pub overscroll_drag: f32
+    pub spring_stiffness: f32
+    pub spring_damping: f32
+    pub max_overscroll_dp: f32
+}
+
+pub fn ScrollConfig.vertical() -> ScrollConfig {
+    ScrollConfig {
+        axis: .Vertical,
+        friction: 5.0,
+        overscroll_drag: 0.35,
+        spring_stiffness: 180.0,
+        spring_damping: 24.0,
+        max_overscroll_dp: 96.0,
+    }
+}
+
+pub fn ScrollConfig.horizontal() -> ScrollConfig {
+    ScrollConfig {
+        axis: .Horizontal,
+        friction: 5.0,
+        overscroll_drag: 0.35,
+        spring_stiffness: 180.0,
+        spring_damping: 24.0,
+        max_overscroll_dp: 96.0,
+    }
+}
+
+pub fn ScrollConfig.both() -> ScrollConfig {
+    ScrollConfig {
+        axis: .Both,
+        friction: 5.0,
+        overscroll_drag: 0.35,
+        spring_stiffness: 180.0,
+        spring_damping: 24.0,
+        max_overscroll_dp: 96.0,
+    }
+}
+
+priv fn axis_allows_x(axis: ScrollAxis) -> bool {
+    match axis {
+        .Horizontal => true
+        .Both => true
+        .Vertical => false
+    }
+}
+
+priv fn axis_allows_y(axis: ScrollAxis) -> bool {
+    match axis {
+        .Vertical => true
+        .Both => true
+        .Horizontal => false
+    }
+}
+
+priv fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+priv fn step_axis(pos: f32, vel: f32, max_pos: f32, cfg: ScrollConfig, dt: f32) -> (f32, f32, bool) {
+    let p = pos
+    let v = vel
+    if p < 0.0 || p > max_pos {
+        let target = clamp_f32(p, 0.0, max_pos)
+        let acc = (target - p) * cfg.spring_stiffness - v * cfg.spring_damping
+        v += acc * dt
+        p += v * dt
+        if (p - target).abs() < 0.5 && v.abs() < 4.0 {
+            return (target, 0.0, true)
+        }
+        return (p, v, false)
+    }
+    p += v * dt
+    v = v / (1.0 + cfg.friction * dt)
+    if v.abs() < 4.0 {
+        return (clamp_f32(p, 0.0, max_pos), 0.0, true)
+    }
+    (p, v, false)
+}
+
+/// Stateful scrollable container supporting drag, fling inertia, rubber-band overscroll,
+/// critically-damped snap-back, and nested drag handoff. Zero heap allocations.
+@derive(Copy)
+pub struct ScrollingFrame {
+    pub offset_x: f32
+    pub offset_y: f32
+    pub vel_x: f32
+    pub vel_y: f32
+    pub viewport_w: f32
+    pub viewport_h: f32
+    pub content_w: f32
+    pub content_h: f32
+    pub dragging: bool
+    pub config: ScrollConfig
+    priv settled: bool
+}
+
+pub fn ScrollingFrame.with_config(config: ScrollConfig) -> ScrollingFrame {
+    ScrollingFrame {
+        offset_x: 0.0,
+        offset_y: 0.0,
+        vel_x: 0.0,
+        vel_y: 0.0,
+        viewport_w: 0.0,
+        viewport_h: 0.0,
+        content_w: 0.0,
+        content_h: 0.0,
+        dragging: false,
+        config,
+        settled: true,
+    }
+}
+
+pub fn ScrollingFrame.vertical() -> ScrollingFrame {
+    ScrollingFrame.with_config(ScrollConfig.vertical())
+}
+
+pub fn ScrollingFrame.horizontal() -> ScrollingFrame {
+    ScrollingFrame.with_config(ScrollConfig.horizontal())
+}
+
+pub fn ScrollingFrame.both() -> ScrollingFrame {
+    ScrollingFrame.with_config(ScrollConfig.both())
+}
+
+pub fn ScrollingFrame.max_x(sf: ScrollingFrame) -> f32 {
+    if sf.content_w > sf.viewport_w { sf.content_w - sf.viewport_w } else { 0.0 }
+}
+
+pub fn ScrollingFrame.max_y(sf: ScrollingFrame) -> f32 {
+    if sf.content_h > sf.viewport_h { sf.content_h - sf.viewport_h } else { 0.0 }
+}
+
+/// Updates viewport and content dimensions. If resize/rotation leaves offset out of bounds,
+/// marks the frame active so `tick` smoothly snaps it back.
+pub fn ScrollingFrame.set_bounds(mut sf: ScrollingFrame, vw: f32, vh: f32, cw: f32, ch: f32) {
+    sf.viewport_w = if vw > 0.0 { vw } else { 0.0 }
+    sf.viewport_h = if vh > 0.0 { vh } else { 0.0 }
+    sf.content_w = if cw > 0.0 { cw } else { 0.0 }
+    sf.content_h = if ch > 0.0 { ch } else { 0.0 }
+
+    let mx = sf.max_x()
+    let my = sf.max_y()
+    if !sf.dragging {
+        if sf.offset_x < 0.0 || sf.offset_x > mx || sf.offset_y < 0.0 || sf.offset_y > my {
+            sf.settled = false
+        }
+    }
+}
+
+pub fn ScrollingFrame.begin_drag(mut sf: ScrollingFrame) {
+    sf.dragging = true
+    sf.vel_x = 0.0
+    sf.vel_y = 0.0
+    sf.settled = false
+}
+
+/// For nested child scrollers: consumes drag delta strictly within `[0, max]` on enabled axes,
+/// returning `(rem_dx, rem_dy)` so a parent `ScrollingFrame` can consume any leftover movement.
+pub fn ScrollingFrame.consume_drag_nested(mut sf: ScrollingFrame, dx: f32, dy: f32) -> (f32, f32) {
+    let rem_dx = dx
+    let rem_dy = dy
+
+    if axis_allows_x(sf.config.axis) {
+        let mx = sf.max_x()
+        if mx > 0.0 {
+            let desired = sf.offset_x - dx
+            let clamped = clamp_f32(desired, 0.0, mx)
+            let consumed = sf.offset_x - clamped
+            sf.offset_x = clamped
+            rem_dx = dx - consumed
+        }
+    }
+
+    if axis_allows_y(sf.config.axis) {
+        let my = sf.max_y()
+        if my > 0.0 {
+            let desired = sf.offset_y - dy
+            let clamped = clamp_f32(desired, 0.0, my)
+            let consumed = sf.offset_y - clamped
+            sf.offset_y = clamped
+            rem_dy = dy - consumed
+        }
+    }
+
+    (rem_dx, rem_dy)
+}
+
+/// Applies pointer drag delta with rubber-band overscroll resistance past content bounds.
+pub fn ScrollingFrame.apply_drag(mut sf: ScrollingFrame, dx: f32, dy: f32, metrics: UiMetrics) {
+    let max_over = sf.config.max_overscroll_dp * metrics.density
+
+    if axis_allows_x(sf.config.axis) {
+        let mx = sf.max_x()
+        let desired_x = sf.offset_x - dx
+        let resist = if sf.offset_x < 0.0 || sf.offset_x > mx || desired_x < 0.0 || desired_x > mx {
+            sf.config.overscroll_drag
+        } else {
+            1.0
+        }
+        sf.offset_x = clamp_f32(sf.offset_x - dx * resist, -max_over, mx + max_over)
+    }
+
+    if axis_allows_y(sf.config.axis) {
+        let my = sf.max_y()
+        let desired_y = sf.offset_y - dy
+        let resist = if sf.offset_y < 0.0 || sf.offset_y > my || desired_y < 0.0 || desired_y > my {
+            sf.config.overscroll_drag
+        } else {
+            1.0
+        }
+        sf.offset_y = clamp_f32(sf.offset_y - dy * resist, -max_over, my + max_over)
+    }
+}
+
+/// Releases drag and starts momentum fling inertia from the pointer release velocity (px/s).
+pub fn ScrollingFrame.end_drag(mut sf: ScrollingFrame, fling_vx: f32, fling_vy: f32) {
+    sf.dragging = false
+    if axis_allows_x(sf.config.axis) && sf.max_x() > 0.0 {
+        sf.vel_x = -fling_vx
+    } else {
+        sf.vel_x = 0.0
+    }
+    if axis_allows_y(sf.config.axis) && sf.max_y() > 0.0 {
+        sf.vel_y = -fling_vy
+    } else {
+        sf.vel_y = 0.0
+    }
+    sf.settled = false
+}
+
+/// Advances fling deceleration and overscroll snap-back spring. Returns `true` while still moving.
+pub fn ScrollingFrame.tick(mut sf: ScrollingFrame, dt: f32) -> bool {
+    if sf.dragging {
+        return false
+    }
+    let step = clamp_f32(dt, 0.0, 0.033)
+    let (nx, nvx, sx) = step_axis(sf.offset_x, sf.vel_x, sf.max_x(), sf.config, step)
+    let (ny, nvy, sy) = step_axis(sf.offset_y, sf.vel_y, sf.max_y(), sf.config, step)
+    sf.offset_x = nx
+    sf.vel_x = nvx
+    sf.offset_y = ny
+    sf.vel_y = nvy
+    sf.settled = sx && sy
+    !sf.settled
+}
+
+/// True while dragging, flinging, or snapping back from overscroll.
+pub fn ScrollingFrame.is_active(sf: ScrollingFrame) -> bool {
+    sf.dragging || !sf.settled
+}
+
+/// Immediately jumps to `(x, y)` clamped to `[0, max]` and clears velocity.
+pub fn ScrollingFrame.scroll_to(mut sf: ScrollingFrame, x: f32, y: f32) {
+    sf.offset_x = clamp_f32(x, 0.0, sf.max_x())
+    sf.offset_y = clamp_f32(y, 0.0, sf.max_y())
+    sf.vel_x = 0.0
+    sf.vel_y = 0.0
+    sf.dragging = false
+    sf.settled = true
+}
+
+/// Normalized vertical scroll progress in `[0.0, 1.0]`.
+pub fn ScrollingFrame.progress_y(sf: ScrollingFrame) -> f32 {
+    let my = sf.max_y()
+    if my <= 0.0 {
+        return 0.0
+    }
+    clamp_f32(sf.offset_y / my, 0.0, 1.0)
+}
+
+/// Draws a quiet 3dp rounded vertical scrollbar thumb when content exceeds viewport height.
+pub fn draw_scrollbar_v(
+    mut dl: UiDrawList,
+    sf: ScrollingFrame,
+    viewport: UiRect,
+    metrics: UiMetrics,
+    color: UiColor,
+) {
+    if sf.content_h <= sf.viewport_h || sf.viewport_h <= 0.0 {
+        return
+    }
+    let bar_w = metrics.dp(3.0)
+    let inset = metrics.dp(4.0)
+    let track_h = viewport.h - inset * 2.0
+    if track_h <= bar_w {
+        return
+    }
+    let ratio = clamp_f32(sf.viewport_h / sf.content_h, 0.12, 1.0)
+    let thumb_h = track_h * ratio
+    let max_travel = track_h - thumb_h
+    let t = clamp_f32(sf.offset_y / sf.max_y(), 0.0, 1.0)
+    let tx = viewport.x + viewport.w - bar_w - inset
+    let ty = viewport.y + inset + max_travel * t
+    draw_rounded_panel(mut dl, UiRect.new(tx, ty, bar_w, thumb_h), bar_w * 0.5, color.r, color.g, color.b, color.a)
+}
+
+/// Draws a quiet 3dp rounded horizontal scrollbar thumb when content exceeds viewport width.
+pub fn draw_scrollbar_h(
+    mut dl: UiDrawList,
+    sf: ScrollingFrame,
+    viewport: UiRect,
+    metrics: UiMetrics,
+    color: UiColor,
+) {
+    if sf.content_w <= sf.viewport_w || sf.viewport_w <= 0.0 {
+        return
+    }
+    let bar_h = metrics.dp(3.0)
+    let inset = metrics.dp(4.0)
+    let track_w = viewport.w - inset * 2.0
+    if track_w <= bar_h {
+        return
+    }
+    let ratio = clamp_f32(sf.viewport_w / sf.content_w, 0.12, 1.0)
+    let thumb_w = track_w * ratio
+    let max_travel = track_w - thumb_w
+    let t = clamp_f32(sf.offset_x / sf.max_x(), 0.0, 1.0)
+    let tx = viewport.x + inset + max_travel * t
+    let ty = viewport.y + viewport.h - bar_h - inset
+    draw_rounded_panel(mut dl, UiRect.new(tx, ty, thumb_w, bar_h), bar_h * 0.5, color.r, color.g, color.b, color.a)
+}

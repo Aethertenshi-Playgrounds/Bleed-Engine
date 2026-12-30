@@ -28,4 +28,6 @@ test "measure_text and push_text_quads skip spaces and emit sdf quads" {
     // Space does not emit a quad; 'A' and 'B' do.
     assert out.len() == 2
     assert out[0].kind == core.UI_QUAD_SDF
+    // Centered glyph cell shifts left by half of (glyph_w - advance_px).
+    assert out[0].x <= 10.0
 }

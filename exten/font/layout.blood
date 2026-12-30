@@ -35,14 +35,18 @@ pub fn push_text_quads(
             continue
         }
         let gm = atlas.glyph_for(ch)
+        let adv_px = gm.advance * font_size
         if ch != 32 {
+            // Each glyph is rasterized centered inside its square cell, so offset
+            // left by half the padding around `adv_px` to align its visible center.
+            let quad_x = pen_x - (glyph_w - adv_px) * 0.5
             out.push(core.UiQuad.glyph(
-                pen_x, y, glyph_w, font_size,
+                quad_x, y, glyph_w, font_size,
                 gm.u0, gm.v0, gm.u1, gm.v1,
                 r, g, b, a,
                 atlas.quad_kind,
             ))
         }
-        pen_x += gm.advance * font_size
+        pen_x += adv_px
     }
 }
