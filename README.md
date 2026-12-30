@@ -1,6 +1,10 @@
-# Bleed Engine
+<div align="center">
 
-A heavily modular general-purpose **2D & low-poly 3D engine** written in [Blood](https://github.com/anomalyco/blood).
+<img src="assets/svg/bleed-wordmark.svg" alt="Bleed Engine" width="320">
+
+**A heavily modular general-purpose 2D & low-poly 3D engine written in [Blood](https://github.com/anomalyco/blood).**
+
+</div>
 
 > [!WARNING]
 > **Bleed Engine is heavily experimental and pre-alpha.**
