@@ -30,6 +30,10 @@ pub fn main() -> u8 {
         }
 
         let dl = exten.ui.UiDrawList.with_capacity(1024)
+        let dl_phone = exten.ui.UiDrawList.with_capacity(512)
+        let dl_clipped = exten.ui.UiDrawList.with_capacity(64)
+        let dl_overlay = exten.ui.UiDrawList.with_capacity(64)
+        let clip_stack = exten.ui.ClipStack.with_capacity(8)
         let a11y = exten.ui.A11yTree.with_capacity(32)
         let col_rects: Vec<exten.ui.UiRect> = Vec.with_capacity(8)
         let row_rects: Vec<exten.ui.UiRect> = Vec.with_capacity(4)
@@ -201,6 +205,11 @@ pub fn main() -> u8 {
             a11y.clear()
 
             dl.clear()
+            dl_phone.clear()
+            dl_clipped.clear()
+            dl_overlay.clear()
+            clip_stack.clear()
+
             dl.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
             dl.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.5, host_w, 1.5), theme.border.r, theme.border.g, theme.border.b, 1.0)
 
@@ -214,14 +223,12 @@ pub fn main() -> u8 {
 
             exten.mobile_sim.draw_phone_bezel(mut dl, vp, profile)
 
-            // Mobile app content inside `vp.screen` using P0 #1 UIPadding + P0 #2 UIListLayout.
             let phone_pad = exten.ui.UIPadding.only(
                 profile.safe.top + 16.0,
                 profile.safe.right + 16.0,
                 profile.safe.bottom + 16.0,
                 profile.safe.left + 16.0,
             )
-            // Use logical density=1.0 scaled by `vp.scale` via metrics already set above.
             let outer_logical = exten.ui.UiRect.new(0.0, 0.0, vp.logical_w, vp.logical_h)
             let inner_logical = phone_pad.apply(outer_logical, exten.ui.UiMetrics.default())
             let inner_host = vp.phone_to_host_rect(inner_logical)
@@ -234,7 +241,6 @@ pub fn main() -> u8 {
             let r_row = col_rects[2]
             let r_info = col_rects[3]
 
-            // Handle alignment toggle via 3rd cell inside the row (computed in phone coordinates too).
             let row_align = if align_mode == 0 {
                 exten.ui.MainAlign.Start
             } else if align_mode == 1 {
@@ -262,13 +268,14 @@ pub fn main() -> u8 {
                 }
             }
 
+            // Mobile app content inside `vp.screen` (clipped by hardware scissor!).
             exten.ui.draw_label(
-                mut dl, font_atlas, "P0 #2: UIListLayout",
-                r_title.x, r_title.y, m.sp(20.0),
+                mut dl_phone, font_atlas, "P0 #3: UICorner + Clip",
+                r_title.x, r_title.y, m.sp(19.0),
                 theme.accent_pressed.r, theme.accent_pressed.g, theme.accent_pressed.b, 1.0,
             )
             a11y.push(exten.ui.A11yNode {
-                id: 1, role: .Text, label: "P0 #2: UIListLayout",
+                id: 1, role: .Text, label: "P0 #3: UICorner + Clip",
                 bounds: r_title, enabled: true, focused: false, checked: false,
             })
 
@@ -277,13 +284,14 @@ pub fn main() -> u8 {
             let tap_hy_cur = vp.phone_to_host_y(touch.y())
             let tap_pressed = touch.is_down() && r_tap.contains(tap_hx_cur, tap_hy_cur)
             let btn_col = if tap_pressed { theme.accent_pressed } else { theme.accent }
-            exten.ui.draw_rounded_panel(mut dl, r_tap, m.dp(theme.radius_md), btn_col.r, btn_col.g, btn_col.b, 1.0)
-            exten.ui.draw_stroke(mut dl, r_tap, m.dp(theme.radius_md), 1.5, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 0.35)
+            let card_corner = exten.ui.UICorner.clipped(theme.radius_md)
+            exten.ui.draw_rounded_panel(mut dl_phone, r_tap, card_corner.radius_px(m), btn_col.r, btn_col.g, btn_col.b, 1.0)
+            exten.ui.draw_stroke(mut dl_phone, r_tap, card_corner.radius_px(m), 1.5, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 0.35)
             let tap_txt = "TAP ME ($tap_count)"
             let tap_sz = m.sp(16.0)
             let tw = exten.font.measure_text(font_atlas, tap_txt, tap_sz)
             exten.ui.draw_label(
-                mut dl, font_atlas, tap_txt,
+                mut dl_phone, font_atlas, tap_txt,
                 r_tap.x + (r_tap.w - tw) * 0.5,
                 r_tap.y + (r_tap.h - tap_sz) * 0.5,
                 tap_sz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
@@ -297,48 +305,59 @@ pub fn main() -> u8 {
             for ri in 0..row_rects.len() {
                 let rr = row_rects[ri]
                 let bg = if ri == 2 { theme.accent } else { theme.surface_alt }
-                exten.ui.draw_rounded_panel(mut dl, rr, m.dp(theme.radius_sm), bg.r, bg.g, bg.b, 1.0)
-                exten.ui.draw_stroke(mut dl, rr, m.dp(theme.radius_sm), 1.2, theme.border.r, theme.border.g, theme.border.b, 0.90)
+                exten.ui.draw_rounded_panel(mut dl_phone, rr, m.dp(theme.radius_sm), bg.r, bg.g, bg.b, 1.0)
+                exten.ui.draw_stroke(mut dl_phone, rr, m.dp(theme.radius_sm), 1.2, theme.border.r, theme.border.g, theme.border.b, 0.90)
                 let lbl = if ri == 0 { "Fill(1)" } else if ri == 1 { "Fill(1)" } else { "Fixed" }
                 let lsz = m.sp(13.0)
                 let lw = exten.font.measure_text(font_atlas, lbl, lsz)
                 exten.ui.draw_label(
-                    mut dl, font_atlas, lbl,
+                    mut dl_phone, font_atlas, lbl,
                     rr.x + (rr.w - lw) * 0.5,
                     rr.y + (rr.h - lsz) * 0.5,
                     lsz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
                 )
             }
 
-            // Info card laid out by the column + UIPadding inside.
+            // Info card with nested UICorner.clipped(10dp) container clipping a wide overflowing banner.
             let info_pad = exten.ui.UIPadding.all(14.0).apply(r_info, m)
-            exten.ui.draw_rounded_panel(mut dl, r_info, m.dp(theme.radius_md), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
-            exten.ui.draw_stroke(mut dl, r_info, m.dp(theme.radius_md), 1.2, theme.border.r, theme.border.g, theme.border.b, 1.0)
+            exten.ui.draw_rounded_panel(mut dl_phone, r_info, card_corner.radius_px(m), theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+            exten.ui.draw_stroke(mut dl_phone, r_info, card_corner.radius_px(m), 1.2, theme.border.r, theme.border.g, theme.border.b, 1.0)
             exten.ui.draw_label(
-                mut dl, font_atlas, "Column(gap: 12dp) + Row(gap: 8dp)",
-                info_pad.x, info_pad.y, m.sp(13.0),
+                mut dl_phone, font_atlas, "Clip ($last_gesture) - drag Y:",
+                info_pad.x, info_pad.y, m.sp(12.5),
                 theme.success.r, theme.success.g, theme.success.b, 1.0,
             )
-            exten.ui.draw_label(
-                mut dl, font_atlas, "GESTURE: $last_gesture",
-                info_pad.x, info_pad.y + m.dp(26.0), m.sp(14.0),
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            exten.ui.draw_label(
-                mut dl, font_atlas, "A11y nodes: ${a11y.len() + 1} | Scroll Y: ${scroll_y.to_i64()}",
-                info_pad.x, info_pad.y + m.dp(52.0), m.sp(13.0),
-                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
-            )
             a11y.push(exten.ui.A11yNode {
-                id: 3, role: .Container, label: "UIListLayout info card",
+                id: 3, role: .Container, label: "Clipped demo container",
                 bounds: r_info, enabled: true, focused: false, checked: false,
             })
 
-            exten.mobile_sim.draw_safe_area_overlay(mut dl, vp, profile, show_guides)
-            exten.mobile_sim.draw_touch_cursor(mut dl, vp, touch, input.mouse.x, input.mouse.y)
+            // Intentionally oversized banner drawn inside nested scissor clip of `r_info`.
+            let overflow_bar = exten.ui.UiRect.new(info_pad.x - m.dp(40.0), info_pad.y + m.dp(34.0) + scroll_y * 0.35, r_info.w + m.dp(120.0), m.dp(38.0))
+            exten.ui.draw_rounded_panel(mut dl_clipped, overflow_bar, m.dp(theme.radius_sm), theme.accent.r, theme.accent.g, theme.accent.b, 0.85)
+            exten.ui.draw_label(
+                mut dl_clipped, font_atlas, "CLIPPED TO CARD & PHONE BOUNDS  >>>",
+                info_pad.x + m.dp(8.0), overflow_bar.y + m.dp(10.0), m.sp(12.0),
+                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+            )
+
+            exten.mobile_sim.draw_safe_area_overlay(mut dl_overlay, vp, profile, show_guides)
+            exten.mobile_sim.draw_touch_cursor(mut dl_overlay, vp, touch, input.mouse.x, input.mouse.y)
 
             exten.gpu_metal.begin_2d_frame(0.05, 0.06, 0.08)
+            // 1. Unclipped toolbar + bezel
             exten.gpu_metal.submit_ui(dl.quads.view_of())
+            // 2. Clipped to rounded phone viewport
+            let phone_clip = clip_stack.push(vp.screen)
+            exten.gpu_metal.set_rounded_clip(phone_clip.x, phone_clip.y, phone_clip.w, phone_clip.h, profile.corner_radius * vp.scale)
+            exten.gpu_metal.submit_ui(dl_phone.quads.view_of())
+            // 3. Nested rounded clip to card bounds
+            let card_clip = clip_stack.push(exten.ui.UiRect.new(r_info.x + 1.5, r_info.y + 1.5, r_info.w - 3.0, r_info.h - 3.0))
+            exten.gpu_metal.set_rounded_clip(card_clip.x, card_clip.y, card_clip.w, card_clip.h, card_corner.radius_px(m))
+            exten.gpu_metal.submit_ui(dl_clipped.quads.view_of())
+            // 4. Unclipped safe-area guides + touch cursor
+            exten.gpu_metal.reset_scissor()
+            exten.gpu_metal.submit_ui(dl_overlay.quads.view_of())
             exten.gpu_metal.end_frame()
         }
         0

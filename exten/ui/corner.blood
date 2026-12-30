@@ -1,0 +1,87 @@
+namespace exten.ui
+
+/// Rounded corner and optional child-clipping descriptor (radius in `dp`).
+@derive(Copy)
+pub struct UICorner {
+    pub radius_dp: f32
+    pub clip_children: bool
+}
+
+pub fn UICorner.none() -> UICorner {
+    UICorner { radius_dp: 0.0, clip_children: false }
+}
+
+pub fn UICorner.dp(radius_dp: f32) -> UICorner {
+    UICorner { radius_dp, clip_children: false }
+}
+
+pub fn UICorner.clipped(radius_dp: f32) -> UICorner {
+    UICorner { radius_dp, clip_children: true }
+}
+
+pub fn UICorner.radius_px(c: UICorner, metrics: UiMetrics) -> f32 {
+    metrics.dp(c.radius_dp)
+}
+
+/// Returns the axis-aligned intersection of `a` and `b`, clamping width/height to `>= 0.0`.
+pub fn intersect_rect(a: UiRect, b: UiRect) -> UiRect {
+    let x0 = if a.x > b.x { a.x } else { b.x }
+    let y0 = if a.y > b.y { a.y } else { b.y }
+    let ax1 = a.x + a.w
+    let bx1 = b.x + b.w
+    let ay1 = a.y + a.h
+    let by1 = b.y + b.h
+    let x1 = if ax1 < bx1 { ax1 } else { bx1 }
+    let y1 = if ay1 < by1 { ay1 } else { by1 }
+    UiRect {
+        x: x0,
+        y: y0,
+        w: if x1 > x0 { x1 - x0 } else { 0.0 },
+        h: if y1 > y0 { y1 - y0 } else { 0.0 },
+    }
+}
+
+/// Hierarchical scissor/clip stack tracking nested clipped containers.
+pub struct ClipStack {
+    pub stack: Vec<UiRect>
+}
+
+pub fn ClipStack.new() -> ClipStack {
+    ClipStack { stack: [] }
+}
+
+pub fn ClipStack.with_capacity(cap: u64) -> ClipStack {
+    ClipStack { stack: Vec.with_capacity(cap) }
+}
+
+pub fn ClipStack.clear(mut cs: ClipStack) {
+    cs.stack.clear()
+}
+
+pub fn ClipStack.current(cs: ClipStack) -> Option<UiRect> {
+    let n = cs.stack.len()
+    if n == 0 { .None } else { .Some(cs.stack[n - 1]) }
+}
+
+/// Pushes `rect` intersected with the current top clip rect, returning the active clip.
+pub fn ClipStack.push(mut cs: ClipStack, rect: UiRect) -> UiRect {
+    let next = match cs.current() {
+        .Some(prev) => intersect_rect(prev, rect)
+        .None => rect
+    }
+    cs.stack.push(next)
+    next
+}
+
+/// Pops the current clip rect and returns the restored parent clip (if any).
+pub fn ClipStack.pop(mut cs: ClipStack) -> Option<UiRect> {
+    if cs.stack.len() == 0 {
+        return .None
+    }
+    try {
+        let _ = cs.stack.pop()?
+        cs.current()
+    } catch {
+        NotFound => .None
+    }
+}

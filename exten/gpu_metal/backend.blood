@@ -24,6 +24,9 @@ pub extern service MetalHost {
     fn metal_draw_ui_layer(slot: u32) = "bleed_metal_draw_ui_layer"
     fn metal_capture_backdrop() = "bleed_metal_capture_backdrop"
     fn metal_bake_2d_backdrop(slot: u32, r: f32, g: f32, b: f32) = "bleed_metal_bake_2d_backdrop"
+    fn metal_set_scissor(x: f32, y: f32, w: f32, h: f32) = "bleed_metal_set_scissor"
+    fn metal_set_rounded_clip(x: f32, y: f32, w: f32, h: f32, radius: f32) = "bleed_metal_set_rounded_clip"
+    fn metal_reset_scissor() = "bleed_metal_reset_scissor"
     fn metal_latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) = "bleed_metal_latency_ms"
     fn metal_submit_ui(quads: [core.UiQuad]) = "bleed_metal_submit_ui"
     fn metal_end_frame() = "bleed_metal_end_frame"
@@ -122,6 +125,21 @@ pub fn capture_backdrop() needs { MetalHost } {
 /// Pre-bakes a 2D UI layer into the cached Kawase blur texture (only call when backdrop changes).
 pub fn bake_2d_backdrop(slot: u32, r: f32, g: f32, b: f32) needs { MetalHost } {
     MetalHost.metal_bake_2d_backdrop(slot, r, g, b)
+}
+
+/// Sets the active hardware scissor clip rect in framebuffer pixels.
+pub fn set_scissor(x: f32, y: f32, w: f32, h: f32) needs { MetalHost } {
+    MetalHost.metal_set_scissor(x, y, w, h)
+}
+
+/// Sets both the hardware scissor rect and analytic rounded-corner SDF clip mask.
+pub fn set_rounded_clip(x: f32, y: f32, w: f32, h: f32, radius: f32) needs { MetalHost } {
+    MetalHost.metal_set_rounded_clip(x, y, w, h, radius)
+}
+
+/// Resets the scissor rect to the full framebuffer.
+pub fn reset_scissor() needs { MetalHost } {
+    MetalHost.metal_reset_scissor()
 }
 
 pub fn latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) needs { MetalHost } {

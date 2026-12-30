@@ -44,8 +44,12 @@ typedef struct {
 typedef struct {
     float viewport_w;
     float viewport_h;
-    float pad0;
+    float clip_radius;
     float pad1;
+    float clip_x;
+    float clip_y;
+    float clip_w;
+    float clip_h;
 } BleedUiUniforms;
 
 @interface BleedGpuMesh : NSObject
@@ -133,7 +137,9 @@ static const char *kBleedShaderSource =
     "\n"
     "struct UiUniforms {\n"
     "    float2 viewport;\n"
-    "    float2 pad;\n"
+    "    float clip_radius;\n"
+    "    float pad;\n"
+    "    float4 clip_rect;\n"
     "};\n"
     "\n"
     "struct UiVertexOut {\n"
@@ -180,9 +186,20 @@ static const char *kBleedShaderSource =
     "}\n"
     "\n"
     "fragment float4 bleed_ui_fs(UiVertexOut in [[stage_in]],\n"
+    "                            constant UiUniforms &uni [[buffer(1)]],\n"
     "                            texture2d<float> atlas [[texture(0)]],\n"
     "                            texture2d<float> backdrop [[texture(1)]],\n"
     "                            sampler samp [[sampler(0)]]) {\n"
+    "    float clip_a = 1.0;\n"
+    "    if (uni.clip_radius > 0.5) {\n"
+    "        float cr = min(uni.clip_radius, min(uni.clip_rect.z, uni.clip_rect.w) * 0.5);\n"
+    "        float2 cp = in.position.xy - (uni.clip_rect.xy + uni.clip_rect.zw * 0.5);\n"
+    "        float2 cb = uni.clip_rect.zw * 0.5 - cr;\n"
+    "        float2 cq = abs(cp) - cb;\n"
+    "        float cd = length(max(cq, 0.0)) + min(max(cq.x, cq.y), 0.0) - cr;\n"
+    "        clip_a = smoothstep(0.5, -0.5, cd);\n"
+    "        if (clip_a <= 0.002) discard_fragment();\n"
+    "    }\n"
     "    if (in.kind == 6u) {\n"
     "        float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
     "        float2 p = in.local_px - in.size * 0.5;\n"
@@ -197,7 +214,7 @@ static const char *kBleedShaderSource =
     "        float top_fade = clamp(1.0 - (in.local_px.y / max(in.size.y, 1.0)) * 1.4, 0.0, 1.0);\n"
     "        float rim = smoothstep(-2.0, 0.0, d) * (0.35 + 0.65 * top_fade);\n"
     "        rgb += float3(0.22) * rim;\n"
-    "        return float4(rgb, edge_a);\n"
+    "        return float4(rgb, edge_a * clip_a);\n"
     "    }\n"
     "    if (in.kind == 0u) {\n"
     "        if (in.radius > 0.5) {\n"
@@ -207,9 +224,9 @@ static const char *kBleedShaderSource =
     "            float2 q = abs(p) - b;\n"
     "            float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
     "            float aa = smoothstep(0.5, -0.5, d);\n"
-    "            return float4(in.color.rgb, in.color.a * aa);\n"
+    "            return float4(in.color.rgb, in.color.a * aa * clip_a);\n"
     "        }\n"
-    "        return in.color;\n"
+    "        return float4(in.color.rgb, in.color.a * clip_a);\n"
     "    }\n"
     "    if (in.kind == 5u) {\n"
     "        float blur = max(in.stroke_w, 1.0);\n"
@@ -222,7 +239,7 @@ static const char *kBleedShaderSource =
     "        float t = 1.0 - smoothstep(-blur * 0.35, blur, d);\n"
     "        float a = t * t;\n"
     "        if (a <= 0.002) discard_fragment();\n"
-    "        return float4(in.color.rgb, in.color.a * a);\n"
+    "        return float4(in.color.rgb, in.color.a * a * clip_a);\n"
     "    }\n"
     "    if (in.kind == 4u) {\n"
     "        float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
@@ -234,18 +251,18 @@ static const char *kBleedShaderSource =
     "        float inner_a = smoothstep(0.5, -0.5, d + in.stroke_w);\n"
     "        float a = clamp(outer_a - inner_a, 0.0, 1.0);\n"
     "        if (a <= 0.002) discard_fragment();\n"
-    "        return float4(in.color.rgb, in.color.a * a);\n"
+    "        return float4(in.color.rgb, in.color.a * a * clip_a);\n"
     "    }\n"
     "    if (in.kind == 3u) {\n"
     "        float a = atlas.sample(samp, in.uv).a;\n"
-    "        return float4(in.color.rgb, in.color.a * a);\n"
+    "        return float4(in.color.rgb, in.color.a * a * clip_a);\n"
     "    }\n"
     "    float4 s = atlas.sample(samp, in.uv);\n"
     "    float sd = (in.kind == 2u) ? (bleed_median(s.r, s.g, s.b) - 0.5) : (s.r - 0.5);\n"
     "    float grad = length(float2(dfdx(sd), dfdy(sd)));\n"
     "    float w = max(0.55 * grad, 0.004);\n"
     "    float alpha = smoothstep(-w, w, sd + 0.16 * grad);\n"
-    "    return float4(in.color.rgb, in.color.a * alpha);\n"
+    "    return float4(in.color.rgb, in.color.a * alpha * clip_a);\n"
     "}\n"
     "\n"
     "struct KawaseParams {\n"
@@ -442,6 +459,25 @@ static NSUInteger g_ui_layer_counts[BLEED_MAX_UI_LAYERS];
 static bool g_in_2d_frame = false;
 static bool g_3d_uses_scene_tex = false;
 static bool g_3d_blitted = false;
+static bool g_scissor_empty = false;
+static float g_clip_x = 0.0f;
+static float g_clip_y = 0.0f;
+static float g_clip_w = 0.0f;
+static float g_clip_h = 0.0f;
+static float g_clip_radius = 0.0f;
+
+static BleedUiUniforms fill_ui_uniforms(float vw, float vh) {
+    BleedUiUniforms uni;
+    uni.viewport_w = vw;
+    uni.viewport_h = vh;
+    uni.clip_radius = g_clip_radius;
+    uni.pad1 = 0.0f;
+    uni.clip_x = g_clip_x;
+    uni.clip_y = g_clip_y;
+    uni.clip_w = g_clip_w;
+    uni.clip_h = g_clip_h;
+    return uni;
+}
 static id<MTLTexture> g_depth_tex = nil;
 static NSUInteger g_depth_w = 0;
 static NSUInteger g_depth_h = 0;
@@ -845,6 +881,8 @@ void bleed_metal_begin_frame(const float *view_proj_16, float cam_x, float cam_y
         g_in_2d_frame = false;
         g_3d_uses_scene_tex = true;
         g_3d_blitted = false;
+        g_scissor_empty = false;
+        g_clip_radius = 0.0f;
         [g_curr_enc setRenderPipelineState:g_pipeline];
         [g_curr_enc setDepthStencilState:g_depth_state];
         [g_curr_enc setCullMode:MTLCullModeBack];
@@ -932,16 +970,15 @@ void bleed_metal_begin_2d_frame(float r, float g, float b) {
 
         g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
         g_in_2d_frame = true;
+        g_scissor_empty = false;
+        g_clip_radius = 0.0f;
 
-        BleedUiUniforms uni;
-        uni.viewport_w = (float)ds.width;
-        uni.viewport_h = (float)ds.height;
-        uni.pad0 = 0.0f;
-        uni.pad1 = 0.0f;
+        BleedUiUniforms uni = fill_ui_uniforms((float)ds.width, (float)ds.height);
 
         [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
@@ -1021,15 +1058,12 @@ void bleed_metal_bake_2d_backdrop(uint32_t slot, float r, float g, float b) {
         rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
         rpd.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, 1.0);
         id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
-        BleedUiUniforms uni;
-        uni.viewport_w = (float)ds.width;
-        uni.viewport_h = (float)ds.height;
-        uni.pad0 = 0.0f;
-        uni.pad1 = 0.0f;
+        BleedUiUniforms uni = fill_ui_uniforms((float)ds.width, (float)ds.height);
         [enc setRenderPipelineState:g_ui_2d_pipeline];
         [enc setCullMode:MTLCullModeNone];
         [enc setVertexBuffer:buf offset:0 atIndex:0];
         [enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [enc setFragmentTexture:g_ui_atlas atIndex:0];
         [enc setFragmentTexture:g_backdrop_fallback atIndex:1];
         [enc setFragmentSamplerState:g_ui_sampler atIndex:0];
@@ -1101,14 +1135,11 @@ void bleed_metal_capture_backdrop(void) {
             [g_curr_enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             g_3d_blitted = true;
 
-            BleedUiUniforms uni;
-            uni.viewport_w = (float)fb.width;
-            uni.viewport_h = (float)fb.height;
-            uni.pad0 = 0.0f;
-            uni.pad1 = 0.0f;
+            BleedUiUniforms uni = fill_ui_uniforms((float)fb.width, (float)fb.height);
             [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
             [g_curr_enc setCullMode:MTLCullModeNone];
             [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+            [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
             [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
             [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
             [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
@@ -1121,14 +1152,11 @@ void bleed_metal_capture_backdrop(void) {
         rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
         g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
 
-        BleedUiUniforms uni;
-        uni.viewport_w = (float)fb.width;
-        uni.viewport_h = (float)fb.height;
-        uni.pad0 = 0.0f;
-        uni.pad1 = 0.0f;
+        BleedUiUniforms uni = fill_ui_uniforms((float)fb.width, (float)fb.height);
         [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
@@ -1153,24 +1181,79 @@ void bleed_metal_upload_ui_layer(uint32_t slot, const BleedUiQuad *quads, size_t
     }
 }
 
+void bleed_metal_set_rounded_clip(float x, float y, float w, float h, float radius) {
+    if (!g_curr_enc || !g_curr_drawable) return;
+    NSUInteger fb_w = g_curr_drawable.texture.width;
+    NSUInteger fb_h = g_curr_drawable.texture.height;
+    float x0 = x < 0.0f ? 0.0f : x;
+    float y0 = y < 0.0f ? 0.0f : y;
+    float x1 = x + w;
+    float y1 = y + h;
+    if (x1 > (float)fb_w) x1 = (float)fb_w;
+    if (y1 > (float)fb_h) y1 = (float)fb_h;
+    if (x1 <= x0 || y1 <= y0) {
+        g_scissor_empty = true;
+        return;
+    }
+    g_scissor_empty = false;
+    g_clip_x = x;
+    g_clip_y = y;
+    g_clip_w = w;
+    g_clip_h = h;
+    g_clip_radius = radius > 0.0f ? radius : 0.0f;
+    MTLScissorRect sr;
+    sr.x = (NSUInteger)x0;
+    sr.y = (NSUInteger)y0;
+    sr.width = (NSUInteger)(x1 - x0);
+    sr.height = (NSUInteger)(y1 - y0);
+    if (sr.x + sr.width > fb_w) sr.width = fb_w - sr.x;
+    if (sr.y + sr.height > fb_h) sr.height = fb_h - sr.y;
+    if (sr.width == 0 || sr.height == 0) {
+        g_scissor_empty = true;
+        return;
+    }
+    [g_curr_enc setScissorRect:sr];
+    BleedUiUniforms uni = fill_ui_uniforms((float)fb_w, (float)fb_h);
+    [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+    [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
+}
+
+void bleed_metal_set_scissor(float x, float y, float w, float h) {
+    bleed_metal_set_rounded_clip(x, y, w, h, 0.0f);
+}
+
+void bleed_metal_reset_scissor(void) {
+    if (!g_curr_enc || !g_curr_drawable) return;
+    NSUInteger fb_w = g_curr_drawable.texture.width;
+    NSUInteger fb_h = g_curr_drawable.texture.height;
+    g_scissor_empty = false;
+    g_clip_radius = 0.0f;
+    MTLScissorRect sr;
+    sr.x = 0;
+    sr.y = 0;
+    sr.width = fb_w;
+    sr.height = fb_h;
+    [g_curr_enc setScissorRect:sr];
+    BleedUiUniforms uni = fill_ui_uniforms((float)fb_w, (float)fb_h);
+    [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+    [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
+}
+
 void bleed_metal_draw_ui_layer(uint32_t slot) {
-    if (!g_curr_enc || slot >= BLEED_MAX_UI_LAYERS) return;
+    if (!g_curr_enc || g_scissor_empty || slot >= BLEED_MAX_UI_LAYERS) return;
     id<MTLBuffer> buf = g_ui_layer_bufs[slot];
     NSUInteger count = g_ui_layer_counts[slot];
     if (!buf || count == 0) return;
     if (!g_in_2d_frame) {
         CGSize ds = g_view.metalLayer.drawableSize;
-        BleedUiUniforms uni;
-        uni.viewport_w = (float)ds.width;
-        uni.viewport_h = (float)ds.height;
-        uni.pad0 = 0.0f;
-        uni.pad1 = 0.0f;
+        BleedUiUniforms uni = fill_ui_uniforms((float)ds.width, (float)ds.height);
         [g_curr_enc setRenderPipelineState:((g_in_2d_frame || g_3d_blitted) ? g_ui_2d_pipeline : g_ui_pipeline)];
         if (!g_in_2d_frame && !g_3d_blitted) {
             [g_curr_enc setDepthStencilState:g_ui_depth_state];
         }
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
@@ -1201,7 +1284,7 @@ void bleed_metal_upload_ui_atlas(uint32_t w, uint32_t h, const uint8_t *rgba, si
 }
 
 void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
-    if (!g_curr_enc || !g_ui_pipeline || !g_ui_atlas || !quads || count == 0) return;
+    if (!g_curr_enc || g_scissor_empty || !g_ui_pipeline || !g_ui_atlas || !quads || count == 0) return;
     CGSize ds = g_view.metalLayer.drawableSize;
     if (ds.width < 1 || ds.height < 1) return;
     @autoreleasepool {
@@ -1210,11 +1293,7 @@ void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
                                                    length:bytes
                                                   options:MTLResourceStorageModeShared];
         if (!qbuf) return;
-        BleedUiUniforms uni;
-        uni.viewport_w = (float)ds.width;
-        uni.viewport_h = (float)ds.height;
-        uni.pad0 = 0.0f;
-        uni.pad1 = 0.0f;
+        BleedUiUniforms uni = fill_ui_uniforms((float)ds.width, (float)ds.height);
 
         [g_curr_enc setRenderPipelineState:((g_in_2d_frame || g_3d_blitted) ? g_ui_2d_pipeline : g_ui_pipeline)];
         if (!g_in_2d_frame && !g_3d_blitted) {
@@ -1223,6 +1302,7 @@ void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBuffer:qbuf offset:0 atIndex:0];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
         [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];

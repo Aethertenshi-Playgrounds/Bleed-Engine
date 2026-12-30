@@ -209,3 +209,32 @@ test "list layout row supports space_between and center cross align" {
     assert out[1].x == 170.0
     assert out[1].y == 30.0
 }
+
+test "ui corner intersect_rect and nested clip stack" {
+    let m = UiMetrics { density: 2.0, font_scale: 1.0 }
+    let c = UICorner.clipped(12.0)
+    assert c.clip_children
+    assert c.radius_px(m) == 24.0
+
+    let cs = ClipStack.with_capacity(4)
+    assert cs.current().is_none()
+
+    let outer = cs.push(UiRect.new(10.0, 20.0, 200.0, 100.0))
+    assert outer.w == 200.0
+
+    let inner = cs.push(UiRect.new(150.0, 50.0, 100.0, 100.0))
+    assert inner.x == 150.0
+    assert inner.y == 50.0
+    assert inner.w == 60.0
+    assert inner.h == 70.0
+
+    let disjoint = cs.push(UiRect.new(500.0, 500.0, 40.0, 40.0))
+    assert disjoint.w == 0.0
+    assert disjoint.h == 0.0
+
+    let restored = cs.pop()
+    assert restored is .Some(r) && r.w == 60.0
+    let _ = cs.pop()
+    let _ = cs.pop()
+    assert cs.current().is_none()
+}
