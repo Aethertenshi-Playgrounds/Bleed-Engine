@@ -1,0 +1,63 @@
+namespace exten.touch
+
+/// Cardinal direction emitted when a fast swipe gesture finishes.
+@derive(Copy, Eq)
+pub enum SwipeDir {
+    None
+    Left
+    Right
+    Up
+    Down
+}
+
+/// Thresholds controlling tap, long-press, and swipe recognition.
+@derive(Copy)
+pub struct GestureConfig {
+    pub tap_max_dist: f32
+    pub tap_max_sec: f32
+    pub long_press_sec: f32
+    pub swipe_min_dist: f32
+    pub swipe_min_vel: f32
+}
+
+pub fn GestureConfig.default() -> GestureConfig {
+    GestureConfig {
+        tap_max_dist: 12.0,
+        tap_max_sec: 0.30,
+        long_press_sec: 0.50,
+        swipe_min_dist: 48.0,
+        swipe_min_vel: 300.0,
+    }
+}
+
+/// Per-frame gesture outputs cleared on every `TouchState.begin_frame`.
+@derive(Copy)
+pub struct GestureFrame {
+    pub tapped: bool
+    pub tap_x: f32
+    pub tap_y: f32
+    pub long_pressed: bool
+    pub dragging: bool
+    pub drag_dx: f32
+    pub drag_dy: f32
+    pub swipe: SwipeDir
+    pub swipe_vx: f32
+    pub swipe_vy: f32
+    pub pinch_scale: f32
+}
+
+pub fn GestureFrame.empty() -> GestureFrame {
+    GestureFrame {
+        tapped: false,
+        tap_x: 0.0,
+        tap_y: 0.0,
+        long_pressed: false,
+        dragging: false,
+        drag_dx: 0.0,
+        drag_dy: 0.0,
+        swipe: .None,
+        swipe_vx: 0.0,
+        swipe_vy: 0.0,
+        pinch_scale: 1.0,
+    }
+}

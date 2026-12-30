@@ -1,0 +1,65 @@
+namespace exten.touch
+
+/// Lifecycle phase for a single touch contact.
+@derive(Copy, Eq)
+pub enum TouchPhase {
+    Idle
+    Began
+    Moved
+    Ended
+    Cancelled
+}
+
+/// Single pointer/finger contact in logical viewport coordinates.
+@derive(Copy)
+pub struct TouchPoint {
+    pub id: u32
+    pub phase: TouchPhase
+    pub x: f32
+    pub y: f32
+    pub start_x: f32
+    pub start_y: f32
+    pub prev_x: f32
+    pub prev_y: f32
+    pub duration: f32
+}
+
+pub fn TouchPoint.empty() -> TouchPoint {
+    TouchPoint {
+        id: 0,
+        phase: .Idle,
+        x: 0.0,
+        y: 0.0,
+        start_x: 0.0,
+        start_y: 0.0,
+        prev_x: 0.0,
+        prev_y: 0.0,
+        duration: 0.0,
+    }
+}
+
+pub fn TouchPoint.is_active(p: TouchPoint) -> bool {
+    p.phase is .Began || p.phase is .Moved
+}
+
+pub fn TouchPoint.dx(p: TouchPoint) -> f32 {
+    p.x - p.prev_x
+}
+
+pub fn TouchPoint.dy(p: TouchPoint) -> f32 {
+    p.y - p.prev_y
+}
+
+pub fn TouchPoint.total_dx(p: TouchPoint) -> f32 {
+    p.x - p.start_x
+}
+
+pub fn TouchPoint.total_dy(p: TouchPoint) -> f32 {
+    p.y - p.start_y
+}
+
+pub fn TouchPoint.distance_from_start(p: TouchPoint) -> f32 {
+    let dx = p.total_dx()
+    let dy = p.total_dy()
+    std.f32.sqrt(dx * dx + dy * dy)
+}

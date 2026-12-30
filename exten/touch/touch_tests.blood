@@ -1,0 +1,81 @@
+namespace exten.touch
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_touch(mut s: TouchState) {
+    s.begin_frame(0.016)
+    s.feed_down(1, 100.0, 200.0)
+    s.feed_move(1, 104.0, 202.0, 0.016)
+    s.feed_up(1, 104.0, 202.0)
+}
+
+test "tap recognition and zero heap allocs" {
+    let s = TouchState.new()
+    run_zero_alloc_touch(mut s)
+    assert s.gestures.tapped
+    assert s.gestures.swipe is .None
+    assert approx_eq(s.gestures.tap_x, 104.0, 1e-4)
+    assert approx_eq(s.gestures.tap_y, 202.0, 1e-4)
+
+    s.begin_frame(0.016)
+    assert !s.gestures.tapped
+    assert !s.is_down()
+}
+
+test "drag suppresses tap and accumulates delta" {
+    let s = TouchState.new()
+    s.begin_frame(0.016)
+    s.feed_down(1, 100.0, 100.0)
+    s.feed_move(1, 130.0, 110.0, 0.1)
+    assert s.gestures.dragging
+    assert approx_eq(s.gestures.drag_dx, 30.0, 1e-4)
+    assert approx_eq(s.gestures.drag_dy, 10.0, 1e-4)
+
+    s.feed_up(1, 130.0, 110.0)
+    assert !s.gestures.tapped
+}
+
+test "long press fires once when held stationary" {
+    let s = TouchState.new()
+    s.begin_frame(0.016)
+    s.feed_down(1, 50.0, 50.0)
+    s.begin_frame(0.30)
+    assert !s.gestures.long_pressed
+    s.begin_frame(0.25)
+    assert s.gestures.long_pressed
+    s.begin_frame(0.25)
+    assert !s.gestures.long_pressed
+    s.feed_up(1, 50.0, 50.0)
+    assert !s.gestures.tapped
+}
+
+test "swipe detects cardinal direction from flick velocity" {
+    let s = TouchState.new()
+    s.begin_frame(0.016)
+    s.feed_down(1, 100.0, 100.0)
+    s.feed_move(1, 180.0, 105.0, 0.05)
+    s.feed_up(1, 180.0, 105.0)
+    assert s.gestures.swipe is .Right
+
+    s.begin_frame(0.016)
+    s.feed_down(2, 100.0, 300.0)
+    s.feed_move(2, 100.0, 180.0, 0.05)
+    s.feed_up(2, 100.0, 180.0)
+    assert s.gestures.swipe is .Up
+}
+
+test "two-finger pinch computes spread and pinch scale" {
+    let s = TouchState.new()
+    s.begin_frame(0.016)
+    s.feed_down(1, 100.0, 100.0)
+    s.feed_down(2, 200.0, 100.0)
+    // Spread from 100px -> 150px = 1.5x
+    s.feed_move(2, 250.0, 100.0, 0.016)
+    assert approx_eq(s.gestures.pinch_scale, 1.5, 1e-3)
+    // Pinch from 150px -> 75px = 0.5x
+    s.feed_move(2, 175.0, 100.0, 0.016)
+    assert approx_eq(s.gestures.pinch_scale, 0.5, 1e-3)
+}

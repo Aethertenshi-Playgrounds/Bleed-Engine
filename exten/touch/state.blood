@@ -1,0 +1,191 @@
+namespace exten.touch
+
+/// Unified two-finger touch and gesture state fed by Android `AInputEvent`
+/// or macOS mouse simulation (`exten.mobile_sim`). Zero heap allocations.
+pub struct TouchState {
+    pub primary: TouchPoint
+    pub secondary: TouchPoint
+    pub config: GestureConfig
+    pub gestures: GestureFrame
+    priv long_press_fired: bool
+    priv prev_pinch_dist: f32
+    priv vel_x: f32
+    priv vel_y: f32
+}
+
+priv fn point_dist(a: TouchPoint, b: TouchPoint) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+pub fn TouchState.with_config(config: GestureConfig) -> TouchState {
+    TouchState {
+        primary: TouchPoint.empty(),
+        secondary: TouchPoint.empty(),
+        config,
+        gestures: GestureFrame.empty(),
+        long_press_fired: false,
+        prev_pinch_dist: 0.0,
+        vel_x: 0.0,
+        vel_y: 0.0,
+    }
+}
+
+pub fn TouchState.new() -> TouchState {
+    TouchState.with_config(GestureConfig.default())
+}
+
+/// Clears per-frame gesture one-shots, advances hold timers, detects long-press,
+/// and retires finished contacts back to `.Idle`.
+pub fn TouchState.begin_frame(mut s: TouchState, dt: f32) {
+    let step = if dt < 0.0 { 0.0 } else { dt }
+    s.gestures = GestureFrame.empty()
+
+    if s.primary.phase is .Ended || s.primary.phase is .Cancelled {
+        s.primary = TouchPoint.empty()
+        s.long_press_fired = false
+        s.vel_x = 0.0
+        s.vel_y = 0.0
+    } else if s.primary.is_active() {
+        s.primary.prev_x = s.primary.x
+        s.primary.prev_y = s.primary.y
+        s.primary.duration += step
+        if !s.long_press_fired
+            && !s.secondary.is_active()
+            && s.primary.duration >= s.config.long_press_sec
+            && s.primary.distance_from_start() <= s.config.tap_max_dist
+        {
+            s.gestures.long_pressed = true
+            s.long_press_fired = true
+        }
+    }
+
+    if s.secondary.phase is .Ended || s.secondary.phase is .Cancelled {
+        s.secondary = TouchPoint.empty()
+        s.prev_pinch_dist = 0.0
+    } else if s.secondary.is_active() {
+        s.secondary.prev_x = s.secondary.x
+        s.secondary.prev_y = s.secondary.y
+        s.secondary.duration += step
+    }
+}
+
+pub fn TouchState.feed_down(mut s: TouchState, id: u32, x: f32, y: f32) {
+    let pt = TouchPoint {
+        id,
+        phase: .Began,
+        x,
+        y,
+        start_x: x,
+        start_y: y,
+        prev_x: x,
+        prev_y: y,
+        duration: 0.0,
+    }
+    if s.primary.phase is .Idle {
+        s.primary = pt
+        s.long_press_fired = false
+        s.vel_x = 0.0
+        s.vel_y = 0.0
+    } else if s.secondary.phase is .Idle && s.primary.id != id {
+        s.secondary = pt
+        s.prev_pinch_dist = point_dist(s.primary, s.secondary)
+    }
+}
+
+pub fn TouchState.feed_move(mut s: TouchState, id: u32, x: f32, y: f32, dt: f32) {
+    if s.primary.is_active() && s.primary.id == id {
+        let dx = x - s.primary.x
+        let dy = y - s.primary.y
+        s.primary.prev_x = s.primary.x
+        s.primary.prev_y = s.primary.y
+        s.primary.x = x
+        s.primary.y = y
+        s.primary.phase = .Moved
+        s.gestures.dragging = true
+        s.gestures.drag_dx += dx
+        s.gestures.drag_dy += dy
+
+        if dt > 0.0001 {
+            let ivx = dx / dt
+            let ivy = dy / dt
+            s.vel_x = s.vel_x * 0.4 + ivx * 0.6
+            s.vel_y = s.vel_y * 0.4 + ivy * 0.6
+        }
+    } else if s.secondary.is_active() && s.secondary.id == id {
+        s.secondary.prev_x = s.secondary.x
+        s.secondary.prev_y = s.secondary.y
+        s.secondary.x = x
+        s.secondary.y = y
+        s.secondary.phase = .Moved
+    }
+
+    if s.primary.is_active() && s.secondary.is_active() {
+        let cur_dist = point_dist(s.primary, s.secondary)
+        if s.prev_pinch_dist > 1.0 && cur_dist > 1.0 {
+            s.gestures.pinch_scale = cur_dist / s.prev_pinch_dist
+        }
+        s.prev_pinch_dist = cur_dist
+    }
+}
+
+pub fn TouchState.feed_up(mut s: TouchState, id: u32, x: f32, y: f32) {
+    if s.primary.is_active() && s.primary.id == id {
+        s.primary.prev_x = s.primary.x
+        s.primary.prev_y = s.primary.y
+        s.primary.x = x
+        s.primary.y = y
+        s.primary.phase = .Ended
+
+        let total_dx = s.primary.total_dx()
+        let total_dy = s.primary.total_dy()
+        let dist = s.primary.distance_from_start()
+        let speed = std.f32.sqrt(s.vel_x * s.vel_x + s.vel_y * s.vel_y)
+
+        if !s.long_press_fired && dist <= s.config.tap_max_dist && s.primary.duration <= s.config.tap_max_sec {
+            s.gestures.tapped = true
+            s.gestures.tap_x = x
+            s.gestures.tap_y = y
+        } else if dist >= s.config.swipe_min_dist && speed >= s.config.swipe_min_vel {
+            s.gestures.swipe_vx = s.vel_x
+            s.gestures.swipe_vy = s.vel_y
+            if total_dx.abs() >= total_dy.abs() {
+                s.gestures.swipe = if total_dx > 0.0 { .Right } else { .Left }
+            } else {
+                s.gestures.swipe = if total_dy > 0.0 { .Down } else { .Up }
+            }
+        }
+    } else if s.secondary.is_active() && s.secondary.id == id {
+        s.secondary.prev_x = s.secondary.x
+        s.secondary.prev_y = s.secondary.y
+        s.secondary.x = x
+        s.secondary.y = y
+        s.secondary.phase = .Ended
+        s.prev_pinch_dist = 0.0
+    }
+}
+
+pub fn TouchState.feed_cancel(mut s: TouchState, id: u32) {
+    if s.primary.is_active() && s.primary.id == id {
+        s.primary.phase = .Cancelled
+        s.long_press_fired = false
+        s.vel_x = 0.0
+        s.vel_y = 0.0
+    } else if s.secondary.is_active() && s.secondary.id == id {
+        s.secondary.phase = .Cancelled
+        s.prev_pinch_dist = 0.0
+    }
+}
+
+pub fn TouchState.is_down(s: TouchState) -> bool {
+    s.primary.is_active()
+}
+
+pub fn TouchState.x(s: TouchState) -> f32 {
+    s.primary.x
+}
+
+pub fn TouchState.y(s: TouchState) -> f32 {
+    s.primary.y
+}
