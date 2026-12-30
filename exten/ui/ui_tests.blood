@@ -78,3 +78,17 @@ test "draw_stroke emits stroke quad with radius and width" {
     assert dl.quads[0].u0 == 8.0
     assert dl.quads[0].v0 == 2.0
 }
+
+test "draw_shadow expands quad by blur and sets shadow kind" {
+    let dl = UiDrawList.with_capacity(4)
+    draw_shadow(mut dl, UiRect.new(50.0, 60.0, 200.0, 80.0), 0.0, 6.0, 12.0, 18.0, 0.0, 0.0, 0.0, 0.45)
+    assert dl.len() == 1
+    let q = dl.quads[0]
+    assert q.kind == core.UI_QUAD_SHADOW
+    assert q.x == 32.0
+    assert q.y == 48.0
+    assert q.w == 236.0
+    assert q.h == 116.0
+    assert q.u0 == 12.0
+    assert q.v0 == 18.0
+}

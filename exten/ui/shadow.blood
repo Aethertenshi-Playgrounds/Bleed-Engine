@@ -1,0 +1,25 @@
+namespace exten.ui
+
+/// Draws a soft analytic SDF drop shadow expanded by `blur` around `rect`.
+pub fn draw_shadow(
+    mut dl: UiDrawList,
+    rect: UiRect,
+    offset_x: f32,
+    offset_y: f32,
+    radius: f32,
+    blur: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    dl.push_quad(core.UiQuad.shadow(
+        rect.x + offset_x - blur,
+        rect.y + offset_y - blur,
+        rect.w + blur * 2.0,
+        rect.h + blur * 2.0,
+        radius,
+        blur,
+        r, g, b, a,
+    ))
+}
