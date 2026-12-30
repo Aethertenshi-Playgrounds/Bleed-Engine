@@ -235,6 +235,7 @@ pub fn main() -> u8 {
             for draw in render_list.draws {
                 core.Renderer.submit(draw)
             }
+            exten.gpu_metal.capture_backdrop()
             exten.gpu_metal.submit_ui(ui_dl.quads.view_of())
             core.Renderer.end_frame()
 

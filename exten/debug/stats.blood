@@ -37,7 +37,9 @@ pub fn draw_debug_hud(
     ptr: exten.ui.UiPointer,
 ) -> bool {
     let panel_rect = exten.ui.UiRect.new(24.0, 24.0, 420.0, 290.0)
-    exten.ui.draw_panel(mut dl, panel_rect, 0.78)
+    exten.ui.draw_shadow(mut dl, panel_rect, 0.0, 6.0, 12.0, 18.0, 0.0, 0.0, 0.0, 0.35)
+    exten.ui.draw_glass_panel(mut dl, panel_rect, 12.0, 0.08, 0.10, 0.15, 0.52)
+    exten.ui.draw_stroke(mut dl, panel_rect, 12.0, 1.5, 0.65, 0.78, 0.96, 0.45)
 
     let inner = panel_rect.inset(18.0)
     let st = exten.ui.VStack.new(inner.x, inner.y, inner.w, 10.0)

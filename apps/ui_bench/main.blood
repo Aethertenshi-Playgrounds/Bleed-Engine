@@ -13,6 +13,15 @@ priv fn fmt_ms(ms: f32) -> str {
     }
 }
 
+priv fn build_backdrop_layer(mut layer: exten.ui.UiLayer, theme_t: f32) {
+    layer.begin_rebuild()
+    let orb_a = exten.anim.lerp_f32(0.72, 0.55, theme_t)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, exten.ui.UiRect.new(-40.0, -30.0, 420.0, 320.0), 160.0, 0.95, 0.34, 0.42, orb_a)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, exten.ui.UiRect.new(460.0, 80.0, 480.0, 340.0), 170.0, 0.24, 0.58, 0.96, orb_a)
+    exten.ui.draw_rounded_panel(mut layer.draw_list, exten.ui.UiRect.new(180.0, 340.0, 520.0, 320.0), 160.0, 0.26, 0.80, 0.62, orb_a * 0.9)
+    layer.finish_rebuild()
+}
+
 priv fn build_static_layer(mut layer: exten.ui.UiLayer, atlas: exten.font.FontAtlas, theme_t: f32) {
     layer.begin_rebuild()
     let bg_r = exten.anim.lerp_f32(0.10, 0.94, theme_t)
@@ -25,16 +34,17 @@ priv fn build_static_layer(mut layer: exten.ui.UiLayer, atlas: exten.font.FontAt
     let sub_g = exten.anim.lerp_f32(0.68, 0.38, theme_t)
     let sub_b = exten.anim.lerp_f32(0.78, 0.46, theme_t)
 
-    let border_r = exten.anim.lerp_f32(0.28, 0.72, theme_t)
-    let border_g = exten.anim.lerp_f32(0.34, 0.76, theme_t)
-    let border_b = exten.anim.lerp_f32(0.44, 0.84, theme_t)
+    let border_r = exten.anim.lerp_f32(0.68, 1.0, theme_t)
+    let border_g = exten.anim.lerp_f32(0.76, 1.0, theme_t)
+    let border_b = exten.anim.lerp_f32(0.90, 1.0, theme_t)
     let r_card = exten.ui.UiRect.new(32.0, 28.0, 820.0, 148.0)
-    let shadow_a = exten.anim.lerp_f32(0.45, 0.22, theme_t)
+    let shadow_a = exten.anim.lerp_f32(0.42, 0.20, theme_t)
+    let glass_a = exten.anim.lerp_f32(0.56, 0.62, theme_t)
     exten.ui.draw_shadow(mut layer.draw_list, r_card, 0.0, 6.0, 12.0, 18.0, 0.0, 0.0, 0.0, shadow_a)
-    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
-    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_glass_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, glass_a)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.2, border_r, border_g, border_b, 0.42)
     exten.ui.draw_label(mut layer.draw_list, atlas, "BLEED ENGINE - 2D REACTIVE PIPELINE", 56.0, 52.0, 26.0, 0.98, 0.45, 0.42, 1.0)
-    exten.ui.draw_label(mut layer.draw_list, atlas, "Red Hat Mono (Hinted Alpha Atlas) | Rounded SDF Rects", 56.0, 92.0, 22.0, fg_r, fg_g, fg_b, 1.0)
+    exten.ui.draw_label(mut layer.draw_list, atlas, "Red Hat Mono (Hinted Alpha) | Frosted Glass (Kawase)", 56.0, 92.0, 22.0, fg_r, fg_g, fg_b, 1.0)
     exten.ui.draw_label(mut layer.draw_list, atlas, "Layer 0 is static: rebuilt ONCE unless theme changes.", 56.0, 128.0, 20.0, sub_r, sub_g, sub_b, 1.0)
     layer.finish_rebuild()
 }
@@ -55,14 +65,15 @@ priv fn build_controls_layer(
     let fg_g = exten.anim.lerp_f32(0.95, 0.12, theme_t)
     let fg_b = exten.anim.lerp_f32(0.98, 0.16, theme_t)
 
-    let border_r = exten.anim.lerp_f32(0.28, 0.72, theme_t)
-    let border_g = exten.anim.lerp_f32(0.34, 0.76, theme_t)
-    let border_b = exten.anim.lerp_f32(0.44, 0.84, theme_t)
+    let border_r = exten.anim.lerp_f32(0.68, 1.0, theme_t)
+    let border_g = exten.anim.lerp_f32(0.76, 1.0, theme_t)
+    let border_b = exten.anim.lerp_f32(0.90, 1.0, theme_t)
     let r_card = exten.ui.UiRect.new(32.0, 198.0, 820.0, 170.0)
-    let shadow_a = exten.anim.lerp_f32(0.45, 0.22, theme_t)
+    let shadow_a = exten.anim.lerp_f32(0.42, 0.20, theme_t)
+    let glass_a = exten.anim.lerp_f32(0.56, 0.62, theme_t)
     exten.ui.draw_shadow(mut layer.draw_list, r_card, 0.0, 6.0, 12.0, 18.0, 0.0, 0.0, 0.0, shadow_a)
-    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
-    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_glass_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, glass_a)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.2, border_r, border_g, border_b, 0.42)
     exten.ui.draw_label(mut layer.draw_list, atlas, "INTERACTIVE CONTROLS (0-Frame-Lag State Update)", 56.0, 220.0, 22.0, fg_r, fg_g, fg_b, 1.0)
 
     let btn_inc = exten.ui.UiRect.new(56.0, 266.0, 260.0, 56.0)
@@ -98,14 +109,15 @@ priv fn build_telemetry_layer(
     let blue_g = exten.anim.lerp_f32(0.84, 0.34, theme_t)
     let blue_b = exten.anim.lerp_f32(0.99, 0.65, theme_t)
 
-    let border_r = exten.anim.lerp_f32(0.28, 0.72, theme_t)
-    let border_g = exten.anim.lerp_f32(0.34, 0.76, theme_t)
-    let border_b = exten.anim.lerp_f32(0.44, 0.84, theme_t)
+    let border_r = exten.anim.lerp_f32(0.68, 1.0, theme_t)
+    let border_g = exten.anim.lerp_f32(0.76, 1.0, theme_t)
+    let border_b = exten.anim.lerp_f32(0.90, 1.0, theme_t)
     let r_card = exten.ui.UiRect.new(32.0, 390.0, 820.0, 190.0)
-    let shadow_a = exten.anim.lerp_f32(0.45, 0.22, theme_t)
+    let shadow_a = exten.anim.lerp_f32(0.42, 0.20, theme_t)
+    let glass_a = exten.anim.lerp_f32(0.56, 0.62, theme_t)
     exten.ui.draw_shadow(mut layer.draw_list, r_card, 0.0, 6.0, 12.0, 18.0, 0.0, 0.0, 0.0, shadow_a)
-    exten.ui.draw_rounded_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, 0.98)
-    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.5, border_r, border_g, border_b, 0.95)
+    exten.ui.draw_glass_panel(mut layer.draw_list, r_card, 12.0, bg_r, bg_g, bg_b, glass_a)
+    exten.ui.draw_stroke(mut layer.draw_list, r_card, 12.0, 1.2, border_r, border_g, border_b, 0.42)
     exten.ui.draw_label(mut layer.draw_list, atlas, "RETAINED DIRTY CACHE & HARDWARE LATENCY", 56.0, 412.0, 22.0, blue_r, blue_g, blue_b, 1.0)
     exten.ui.draw_label(mut layer.draw_list, atlas, "Click -> CPU Encode: ${fmt_ms(cpu_ms)}", 56.0, 452.0, 22.0, fg_r, fg_g, fg_b, 1.0)
     exten.ui.draw_label(mut layer.draw_list, atlas, "Click -> GPU Done:   ${fmt_ms(gpu_ms)}", 56.0, 486.0, 22.0, fg_r, fg_g, fg_b, 1.0)
@@ -135,6 +147,7 @@ pub fn main() -> u8 {
         let layer_static = exten.ui.UiLayer.new(0, 256)
         let layer_controls = exten.ui.UiLayer.new(1, 256)
         let layer_telemetry = exten.ui.UiLayer.new(2, 256)
+        let layer_backdrop = exten.ui.UiLayer.new(3, 16)
 
         let input = exten.input.InputState.new()
         let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
@@ -205,12 +218,14 @@ pub fn main() -> u8 {
             } else if exten.ui.hit_test_button(btn_thm, ptr) {
                 dark = !dark
                 theme_tween.set_target(if dark { 0.0 } else { 1.0 })
+                layer_backdrop.mark_dirty()
                 layer_static.mark_dirty()
                 layer_controls.mark_dirty()
                 layer_telemetry.mark_dirty()
             }
 
             if theme_tween.tick(dt) {
+                layer_backdrop.mark_dirty()
                 layer_static.mark_dirty()
                 layer_controls.mark_dirty()
                 layer_telemetry.mark_dirty()
@@ -251,7 +266,8 @@ pub fn main() -> u8 {
                 prev_h = cur_h
             }
 
-            let any_dirty = layer_static.needs_upload()
+            let any_dirty = layer_backdrop.needs_upload()
+                || layer_static.needs_upload()
                 || layer_controls.needs_upload()
                 || layer_telemetry.needs_upload()
                 || first_frame
@@ -262,6 +278,10 @@ pub fn main() -> u8 {
             }
 
             // 4. Rebuild & upload ONLY dirty layers.
+            if layer_backdrop.needs_upload() {
+                build_backdrop_layer(mut layer_backdrop, theme_t)
+                exten.gpu_metal.upload_ui_layer(layer_backdrop.id, layer_backdrop.draw_list.quads.view_of())
+            }
             if layer_static.needs_upload() {
                 build_static_layer(mut layer_static, font_atlas, theme_t)
                 exten.gpu_metal.upload_ui_layer(layer_static.id, layer_static.draw_list.quads.view_of())
@@ -290,6 +310,8 @@ pub fn main() -> u8 {
             let clear_g = exten.anim.lerp_f32(0.07, 0.90, theme_t)
             let clear_b = exten.anim.lerp_f32(0.10, 0.93, theme_t)
             exten.gpu_metal.begin_2d_frame(clear_r, clear_g, clear_b)
+            exten.gpu_metal.draw_ui_layer(3)
+            exten.gpu_metal.capture_backdrop()
             exten.gpu_metal.draw_ui_layer(0)
             exten.gpu_metal.draw_ui_layer(1)
             exten.gpu_metal.draw_ui_layer(2)

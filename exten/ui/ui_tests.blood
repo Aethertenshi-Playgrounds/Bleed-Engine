@@ -92,3 +92,14 @@ test "draw_shadow expands quad by blur and sets shadow kind" {
     assert q.u0 == 12.0
     assert q.v0 == 18.0
 }
+
+test "draw_glass_panel emits glass quad with radius and tint" {
+    let dl = UiDrawList.with_capacity(4)
+    draw_glass_panel(mut dl, UiRect.new(10.0, 20.0, 300.0, 120.0), 14.0, 0.1, 0.12, 0.16, 0.55)
+    assert dl.len() == 1
+    let q = dl.quads[0]
+    assert q.kind == core.UI_QUAD_GLASS
+    assert q.u0 == 14.0
+    assert q.v0 == 1.0
+    assert q.a == 0.55
+}

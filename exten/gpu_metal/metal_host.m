@@ -141,6 +141,7 @@ static const char *kBleedShaderSource =
     "    float2 uv;\n"
     "    float2 local_px;\n"
     "    float2 size;\n"
+    "    float2 viewport;\n"
     "    float radius;\n"
     "    float stroke_w;\n"
     "    float4 color;\n"
@@ -170,6 +171,7 @@ static const char *kBleedShaderSource =
     "    out.uv = mix(q.uv.xy, q.uv.zw, c);\n"
     "    out.local_px = c * q.rect.zw;\n"
     "    out.size = q.rect.zw;\n"
+    "    out.viewport = uni.viewport;\n"
     "    out.radius = q.uv.x;\n"
     "    out.stroke_w = q.uv.y;\n"
     "    out.color = q.color;\n"
@@ -179,7 +181,24 @@ static const char *kBleedShaderSource =
     "\n"
     "fragment float4 bleed_ui_fs(UiVertexOut in [[stage_in]],\n"
     "                            texture2d<float> atlas [[texture(0)]],\n"
+    "                            texture2d<float> backdrop [[texture(1)]],\n"
     "                            sampler samp [[sampler(0)]]) {\n"
+    "    if (in.kind == 6u) {\n"
+    "        float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
+    "        float2 p = in.local_px - in.size * 0.5;\n"
+    "        float2 b = in.size * 0.5 - r;\n"
+    "        float2 q = abs(p) - b;\n"
+    "        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "        float edge_a = smoothstep(0.5, -0.5, d);\n"
+    "        if (edge_a <= 0.002) discard_fragment();\n"
+    "        float2 suv = in.position.xy / max(in.viewport, float2(1.0));\n"
+    "        float3 bg = backdrop.sample(samp, suv).rgb;\n"
+    "        float3 rgb = mix(bg, in.color.rgb, in.color.a);\n"
+    "        float top_fade = clamp(1.0 - (in.local_px.y / max(in.size.y, 1.0)) * 1.4, 0.0, 1.0);\n"
+    "        float rim = smoothstep(-2.0, 0.0, d) * (0.35 + 0.65 * top_fade);\n"
+    "        rgb += float3(0.22) * rim;\n"
+    "        return float4(rgb, edge_a);\n"
+    "    }\n"
     "    if (in.kind == 0u) {\n"
     "        if (in.radius > 0.5) {\n"
     "            float r = min(in.radius, min(in.size.x, in.size.y) * 0.5);\n"
@@ -227,6 +246,54 @@ static const char *kBleedShaderSource =
     "    float w = max(0.55 * grad, 0.004);\n"
     "    float alpha = smoothstep(-w, w, sd + 0.16 * grad);\n"
     "    return float4(in.color.rgb, in.color.a * alpha);\n"
+    "}\n"
+    "\n"
+    "struct KawaseParams {\n"
+    "    float2 texel;\n"
+    "    float offset;\n"
+    "    float pad;\n"
+    "};\n"
+    "\n"
+    "struct KawaseOut {\n"
+    "    float4 position [[position]];\n"
+    "    float2 uv;\n"
+    "};\n"
+    "\n"
+    "vertex KawaseOut bleed_kawase_vs(uint vid [[vertex_id]]) {\n"
+    "    float2 p = float2((vid == 2u) ? 3.0 : -1.0, (vid == 1u) ? 3.0 : -1.0);\n"
+    "    KawaseOut out;\n"
+    "    out.position = float4(p, 0.0, 1.0);\n"
+    "    out.uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n"
+    "    return out;\n"
+    "}\n"
+    "\n"
+    "fragment float4 bleed_kawase_down_fs(KawaseOut in [[stage_in]],\n"
+    "                                     texture2d<float> src [[texture(0)]],\n"
+    "                                     sampler samp [[sampler(0)]],\n"
+    "                                     constant KawaseParams &kp [[buffer(0)]]) {\n"
+    "    float2 hp = kp.texel * kp.offset;\n"
+    "    float4 sum = src.sample(samp, in.uv) * 4.0;\n"
+    "    sum += src.sample(samp, in.uv - hp);\n"
+    "    sum += src.sample(samp, in.uv + hp);\n"
+    "    sum += src.sample(samp, in.uv + float2(hp.x, -hp.y));\n"
+    "    sum += src.sample(samp, in.uv - float2(hp.x, -hp.y));\n"
+    "    return sum * 0.125;\n"
+    "}\n"
+    "\n"
+    "fragment float4 bleed_kawase_up_fs(KawaseOut in [[stage_in]],\n"
+    "                                   texture2d<float> src [[texture(0)]],\n"
+    "                                   sampler samp [[sampler(0)]],\n"
+    "                                   constant KawaseParams &kp [[buffer(0)]]) {\n"
+    "    float2 hp = kp.texel * kp.offset;\n"
+    "    float4 sum = src.sample(samp, in.uv + float2(-hp.x * 2.0, 0.0));\n"
+    "    sum += src.sample(samp, in.uv + float2(-hp.x, hp.y)) * 2.0;\n"
+    "    sum += src.sample(samp, in.uv + float2(0.0, hp.y * 2.0));\n"
+    "    sum += src.sample(samp, in.uv + float2(hp.x, hp.y)) * 2.0;\n"
+    "    sum += src.sample(samp, in.uv + float2(hp.x * 2.0, 0.0));\n"
+    "    sum += src.sample(samp, in.uv + float2(hp.x, -hp.y)) * 2.0;\n"
+    "    sum += src.sample(samp, in.uv + float2(0.0, -hp.y * 2.0));\n"
+    "    sum += src.sample(samp, in.uv + float2(-hp.x, -hp.y)) * 2.0;\n"
+    "    return sum / 12.0;\n"
     "}\n";
 
 static uint8_t g_keys[16] = {0};
@@ -271,7 +338,7 @@ static int map_macos_keycode(unsigned short code) {
         _metalLayer = [CAMetalLayer layer];
         _metalLayer.device = device;
         _metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-        _metalLayer.framebufferOnly = YES;
+        _metalLayer.framebufferOnly = NO;
         self.layer = _metalLayer;
     }
     return self;
@@ -350,9 +417,16 @@ static id<MTLDepthStencilState> g_depth_state = nil;
 
 static id<MTLRenderPipelineState> g_ui_pipeline = nil;
 static id<MTLRenderPipelineState> g_ui_2d_pipeline = nil;
+static id<MTLRenderPipelineState> g_kawase_down_pipeline = nil;
+static id<MTLRenderPipelineState> g_kawase_up_pipeline = nil;
 static id<MTLDepthStencilState> g_ui_depth_state = nil;
 static id<MTLSamplerState> g_ui_sampler = nil;
 static id<MTLTexture> g_ui_atlas = nil;
+static id<MTLTexture> g_backdrop_fallback = nil;
+static id<MTLTexture> g_blur_half = nil;
+static id<MTLTexture> g_blur_quarter = nil;
+static NSUInteger g_blur_w = 0;
+static NSUInteger g_blur_h = 0;
 static id<MTLBuffer> g_ui_layer_bufs[BLEED_MAX_UI_LAYERS];
 static NSUInteger g_ui_layer_counts[BLEED_MAX_UI_LAYERS];
 static bool g_in_2d_frame = false;
@@ -485,6 +559,33 @@ bool bleed_window_init(uint32_t width, uint32_t height, const char *title) {
         g_ui_atlas = [g_device newTextureWithDescriptor:td];
         uint8_t white_px[4] = {255, 255, 255, 255};
         [g_ui_atlas replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:white_px bytesPerRow:4];
+
+        MTLTextureDescriptor *btd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                       width:1
+                                                                                      height:1
+                                                                                   mipmapped:NO];
+        g_backdrop_fallback = [g_device newTextureWithDescriptor:btd];
+        uint8_t dark_px[4] = {24, 20, 18, 255};
+        [g_backdrop_fallback replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:dark_px bytesPerRow:4];
+
+        id<MTLFunction> kw_vs = [lib newFunctionWithName:@"bleed_kawase_vs"];
+        id<MTLFunction> kw_down = [lib newFunctionWithName:@"bleed_kawase_down_fs"];
+        id<MTLFunction> kw_up = [lib newFunctionWithName:@"bleed_kawase_up_fs"];
+        MTLRenderPipelineDescriptor *kpd = [[MTLRenderPipelineDescriptor alloc] init];
+        kpd.vertexFunction = kw_vs;
+        kpd.fragmentFunction = kw_down;
+        kpd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        g_kawase_down_pipeline = [g_device newRenderPipelineStateWithDescriptor:kpd error:&err];
+        if (!g_kawase_down_pipeline) {
+            NSLog(@"Bleed Metal Kawase down pipeline error: %@", err);
+            return false;
+        }
+        kpd.fragmentFunction = kw_up;
+        g_kawase_up_pipeline = [g_device newRenderPipelineStateWithDescriptor:kpd error:&err];
+        if (!g_kawase_up_pipeline) {
+            NSLog(@"Bleed Metal Kawase up pipeline error: %@", err);
+            return false;
+        }
 
         // Default light
         memset(&g_light, 0, sizeof(g_light));
@@ -628,6 +729,13 @@ void bleed_window_shutdown(void) {
             g_ui_layer_counts[i] = 0;
         }
         g_ui_atlas = nil;
+        g_backdrop_fallback = nil;
+        g_blur_half = nil;
+        g_blur_quarter = nil;
+        g_blur_w = 0;
+        g_blur_h = 0;
+        g_kawase_down_pipeline = nil;
+        g_kawase_up_pipeline = nil;
         g_ui_sampler = nil;
         g_ui_2d_pipeline = nil;
         g_ui_pipeline = nil;
@@ -781,6 +889,100 @@ void bleed_metal_begin_2d_frame(float r, float g, float b) {
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
+        [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+    }
+}
+
+typedef struct {
+    float texel_x;
+    float texel_y;
+    float offset;
+    float pad;
+} BleedKawaseParams;
+
+static void ensure_blur_textures(NSUInteger w, NSUInteger h) {
+    NSUInteger hw = w > 2 ? w / 2 : 1;
+    NSUInteger hh = h > 2 ? h / 2 : 1;
+    if (g_blur_half && g_blur_quarter && g_blur_w == hw && g_blur_h == hh) return;
+    NSUInteger qw = hw > 2 ? hw / 2 : 1;
+    NSUInteger qh = hh > 2 ? hh / 2 : 1;
+
+    MTLTextureDescriptor *hd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:hw
+                                                                                 height:hh
+                                                                              mipmapped:NO];
+    hd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    hd.storageMode = MTLStorageModePrivate;
+    g_blur_half = [g_device newTextureWithDescriptor:hd];
+
+    MTLTextureDescriptor *qd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:qw
+                                                                                 height:qh
+                                                                              mipmapped:NO];
+    qd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    qd.storageMode = MTLStorageModePrivate;
+    g_blur_quarter = [g_device newTextureWithDescriptor:qd];
+
+    g_blur_w = hw;
+    g_blur_h = hh;
+}
+
+static void run_kawase_pass(id<MTLTexture> src, id<MTLTexture> dst, id<MTLRenderPipelineState> pipe, float offset) {
+    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = dst;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+    BleedKawaseParams kp;
+    kp.texel_x = 1.0f / (float)src.width;
+    kp.texel_y = 1.0f / (float)src.height;
+    kp.offset = offset;
+    kp.pad = 0.0f;
+    [enc setRenderPipelineState:pipe];
+    [enc setFragmentTexture:src atIndex:0];
+    [enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+    [enc setFragmentBytes:&kp length:sizeof(kp) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+}
+
+void bleed_metal_capture_backdrop(void) {
+    if (!g_curr_enc || !g_curr_cmd || !g_curr_drawable || !g_kawase_down_pipeline || !g_kawase_up_pipeline) return;
+    @autoreleasepool {
+        id<MTLTexture> fb = g_curr_drawable.texture;
+        ensure_blur_textures(fb.width, fb.height);
+        if (!g_blur_half || !g_blur_quarter) return;
+
+        [g_curr_enc endEncoding];
+        run_kawase_pass(fb, g_blur_half, g_kawase_down_pipeline, 1.5f);
+        run_kawase_pass(g_blur_half, g_blur_quarter, g_kawase_down_pipeline, 2.0f);
+        run_kawase_pass(g_blur_quarter, g_blur_half, g_kawase_up_pipeline, 2.0f);
+
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = fb;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        if (!g_in_2d_frame && g_depth_tex) {
+            rpd.depthAttachment.texture = g_depth_tex;
+            rpd.depthAttachment.loadAction = MTLLoadActionLoad;
+            rpd.depthAttachment.storeAction = MTLStoreActionDontCare;
+        }
+        g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+
+        BleedUiUniforms uni;
+        uni.viewport_w = (float)fb.width;
+        uni.viewport_h = (float)fb.height;
+        uni.pad0 = 0.0f;
+        uni.pad1 = 0.0f;
+        [g_curr_enc setRenderPipelineState:(g_in_2d_frame ? g_ui_2d_pipeline : g_ui_pipeline)];
+        if (!g_in_2d_frame) {
+            [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        }
+        [g_curr_enc setCullMode:MTLCullModeNone];
+        [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
     }
 }
@@ -820,6 +1022,7 @@ void bleed_metal_draw_ui_layer(uint32_t slot) {
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
     }
     [g_curr_enc setVertexBuffer:buf offset:0 atIndex:0];
@@ -869,6 +1072,7 @@ void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
         [g_curr_enc setVertexBuffer:qbuf offset:0 atIndex:0];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [g_curr_enc setFragmentTexture:(g_blur_half ? g_blur_half : g_backdrop_fallback) atIndex:1];
         [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
         [g_curr_enc drawPrimitives:MTLPrimitiveTypeTriangle
                        vertexStart:0
