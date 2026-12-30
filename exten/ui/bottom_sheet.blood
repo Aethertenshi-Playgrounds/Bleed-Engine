@@ -1,0 +1,141 @@
+namespace exten.ui
+
+/// Slide-up bottom sheet supporting drag-to-dismiss with smooth quartic ease-out.
+@derive(Copy)
+pub struct BottomSheet {
+    pub open: bool
+    pub anim_t: f32
+    pub drag_offset_px: f32
+    pub dragging: bool
+    pub height_dp: f32
+}
+
+pub fn BottomSheet.closed(height_dp: f32) -> BottomSheet {
+    BottomSheet {
+        open: false,
+        anim_t: 0.0,
+        drag_offset_px: 0.0,
+        dragging: false,
+        height_dp: if height_dp > 80.0 { height_dp } else { 200.0 },
+    }
+}
+
+pub fn BottomSheet.show(mut bs: BottomSheet) {
+    bs.open = true
+    bs.drag_offset_px = 0.0
+    bs.dragging = false
+}
+
+pub fn BottomSheet.dismiss(mut bs: BottomSheet) {
+    bs.open = false
+    bs.dragging = false
+}
+
+pub fn BottomSheet.begin_drag(mut bs: BottomSheet) {
+    if !bs.open {
+        return
+    }
+    bs.dragging = true
+}
+
+pub fn BottomSheet.apply_drag(mut bs: BottomSheet, dy: f32) {
+    if !bs.dragging {
+        return
+    }
+    let next = bs.drag_offset_px + dy
+    bs.drag_offset_px = if next > 0.0 { next } else { 0.0 }
+}
+
+pub fn BottomSheet.end_drag(mut bs: BottomSheet, metrics: UiMetrics) {
+    if !bs.dragging {
+        return
+    }
+    bs.dragging = false
+    let threshold = metrics.dp(bs.height_dp) * 0.35
+    if bs.drag_offset_px >= threshold {
+        bs.open = false
+    }
+}
+
+pub fn BottomSheet.is_visible(bs: BottomSheet) -> bool {
+    bs.open || bs.anim_t > 0.005
+}
+
+pub fn BottomSheet.is_active(bs: BottomSheet) -> bool {
+    let target = if bs.open { 1.0 } else { 0.0 }
+    bs.dragging || (bs.anim_t - target).abs() > 0.005 || bs.drag_offset_px > 0.5
+}
+
+pub fn BottomSheet.tick(mut bs: BottomSheet, dt: f32) -> bool {
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let target = if bs.open { 1.0 } else { 0.0 }
+    let diff = target - bs.anim_t
+    if diff.abs() <= 0.005 {
+        bs.anim_t = target
+    } else {
+        let alpha = step * 10.0
+        let factor = if alpha > 1.0 { 1.0 } else { alpha }
+        bs.anim_t += diff * factor
+        if (target - bs.anim_t).abs() <= 0.005 {
+            bs.anim_t = target
+        }
+    }
+
+    if !bs.dragging {
+        if bs.drag_offset_px <= 0.5 {
+            bs.drag_offset_px = 0.0
+        } else if bs.open {
+            let snap = step * 14.0
+            let f = if snap > 1.0 { 1.0 } else { snap }
+            bs.drag_offset_px *= (1.0 - f)
+        }
+    }
+
+    bs.is_active()
+}
+
+pub fn BottomSheet.sheet_rect(bs: BottomSheet, viewport: UiRect, metrics: UiMetrics) -> UiRect {
+    let h = metrics.dp(bs.height_dp)
+    let inv = 1.0 - bs.anim_t
+    let inv2 = inv * inv
+    let ease = 1.0 - inv2 * inv2
+    let sy = viewport.y + viewport.h - h * ease + bs.drag_offset_px
+    UiRect.new(viewport.x, sy, viewport.w, h)
+}
+
+/// Draws dim scrim, sheet surface, 1px top/side border, and centered handle pill.
+/// Returns the padded inner content rect below the drag handle.
+pub fn draw_bottom_sheet_chrome(
+    mut dl: UiDrawList,
+    viewport: UiRect,
+    bs: BottomSheet,
+    theme: UiTheme,
+) -> UiRect {
+    let m = theme.metrics
+    let sr = bs.sheet_rect(viewport, m)
+    dl.push_rect(viewport, 0.0, 0.0, 0.0, 0.52 * bs.anim_t)
+
+    let rad = m.dp(theme.radius_lg)
+    draw_rounded_panel(mut dl, sr, rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+    draw_stroke(mut dl, sr, rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
+
+    let pill_w = m.dp(36.0)
+    let pill_h = m.dp(4.0)
+    let px = sr.x + (sr.w - pill_w) * 0.5
+    let py = sr.y + m.dp(10.0)
+    draw_rounded_panel(
+        mut dl,
+        UiRect.new(px, py, pill_w, pill_h),
+        pill_h * 0.5,
+        theme.border.r, theme.border.g, theme.border.b, 1.0,
+    )
+
+    let pad = m.dp(16.0)
+    let top_inset = m.dp(24.0)
+    UiRect.new(
+        sr.x + pad,
+        sr.y + top_inset,
+        if sr.w > pad * 2.0 { sr.w - pad * 2.0 } else { 0.0 },
+        if sr.h > top_inset + pad { sr.h - top_inset - pad } else { 0.0 },
+    )
+}

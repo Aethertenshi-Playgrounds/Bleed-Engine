@@ -1,0 +1,128 @@
+namespace exten.ui
+
+/// Transient toast / snackbar banner state with auto-dismiss timer and optional action.
+@derive(Copy)
+pub struct ToastState {
+    pub visible: bool
+    pub anim_t: f32
+    pub remaining_sec: f32
+    pub has_action: bool
+}
+
+pub fn ToastState.hidden() -> ToastState {
+    ToastState {
+        visible: false,
+        anim_t: 0.0,
+        remaining_sec: 0.0,
+        has_action: false,
+    }
+}
+
+pub fn ToastState.show(mut t: ToastState, duration_sec: f32) {
+    t.visible = true
+    t.remaining_sec = if duration_sec > 0.2 { duration_sec } else { 2.5 }
+    t.has_action = false
+}
+
+pub fn ToastState.show_with_action(mut t: ToastState, duration_sec: f32) {
+    t.visible = true
+    t.remaining_sec = if duration_sec > 0.2 { duration_sec } else { 3.5 }
+    t.has_action = true
+}
+
+pub fn ToastState.dismiss(mut t: ToastState) {
+    t.visible = false
+    t.remaining_sec = 0.0
+}
+
+pub fn ToastState.is_visible(t: ToastState) -> bool {
+    t.visible || t.anim_t > 0.005
+}
+
+pub fn ToastState.is_active(t: ToastState) -> bool {
+    let target = if t.visible { 1.0 } else { 0.0 }
+    t.visible || (t.anim_t - target).abs() > 0.005
+}
+
+pub fn ToastState.tick(mut t: ToastState, dt: f32) -> bool {
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    if t.visible {
+        t.remaining_sec -= step
+        if t.remaining_sec <= 0.0 {
+            t.visible = false
+            t.remaining_sec = 0.0
+        }
+    }
+    let target = if t.visible { 1.0 } else { 0.0 }
+    let diff = target - t.anim_t
+    if diff.abs() <= 0.005 {
+        t.anim_t = target
+    } else {
+        let alpha = step * 14.0
+        let factor = if alpha > 1.0 { 1.0 } else { alpha }
+        t.anim_t += diff * factor
+        if (target - t.anim_t).abs() <= 0.005 {
+            t.anim_t = target
+        }
+    }
+    t.is_active()
+}
+
+pub fn toast_rect(safe_area: UiRect, bottom_offset_dp: f32, metrics: UiMetrics, anim_t: f32) -> UiRect {
+    let pad_x = metrics.dp(16.0)
+    let h = metrics.min_touch_target()
+    let rise = (1.0 - anim_t) * metrics.dp(10.0)
+    let y = safe_area.y + safe_area.h - metrics.dp(bottom_offset_dp) - h + rise
+    let w = if safe_area.w > pad_x * 2.0 { safe_area.w - pad_x * 2.0 } else { 0.0 }
+    UiRect.new(safe_area.x + pad_x, y, w, h)
+}
+
+/// Draws a flat rounded snackbar / toast banner and returns its optional action hit rect.
+pub fn draw_toast(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    rect: UiRect,
+    toast: ToastState,
+    message: str,
+    action_label: str,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) -> UiRect {
+    let m = theme.metrics
+    let a = toast.anim_t
+    let rad = m.dp(theme.radius_md)
+    draw_rounded_panel(
+        mut dl, rect, rad,
+        theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, a,
+    )
+    draw_stroke(mut dl, rect, rad, 1.0, theme.border.r, theme.border.g, theme.border.b, a)
+
+    let pad_x = m.dp(16.0)
+    let msg_sz = m.sp(13.5)
+    draw_label(
+        mut dl, atlas, message,
+        rect.x + pad_x, rect.y + (rect.h - msg_sz) * 0.5, msg_sz,
+        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, a,
+    )
+
+    a11y.push(A11yNode {
+        id: 250, role: .Toast, label: message.clone(),
+        bounds: rect, enabled: toast.visible, focused: false, checked: false,
+    })
+
+    if toast.has_action && action_label.len() > 0 {
+        let act_w = exten.font.measure_text(atlas, action_label, msg_sz) + m.dp(16.0)
+        let act_r = UiRect.new(rect.x + rect.w - pad_x * 0.5 - act_w, rect.y, act_w, rect.h)
+        let txt_w = exten.font.measure_text(atlas, action_label, msg_sz)
+        draw_label(
+            mut dl, atlas, action_label,
+            act_r.x + (act_r.w - txt_w) * 0.5,
+            act_r.y + (act_r.h - msg_sz) * 0.5,
+            msg_sz,
+            theme.accent.r, theme.accent.g, theme.accent.b, a,
+        )
+        return act_r
+    }
+
+    UiRect.new(0.0, 0.0, 0.0, 0.0)
+}

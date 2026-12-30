@@ -30,8 +30,24 @@ priv fn draw_flat_toolbar_btn(
     hovered && ptr.just_clicked
 }
 
+priv fn tab_title(idx: u32) -> str {
+    match idx {
+        0 => "Home"
+        1 => "Activity"
+        _ => "Settings"
+    }
+}
+
+priv fn menu_row_label(idx: u64) -> str {
+    match idx {
+        0 => "Open dialog"
+        1 => "Open bottom sheet"
+        _ => "Show snackbar"
+    }
+}
+
 /// Interactive Chrome-DevTools-style mobile previewer running natively in Metal on macOS.
-/// Showcases P1 Phase 1 (#10 Toggle, #11 Checkbox & RadioGroup, #12 Slider, #13 ProgressBar & Spinner).
+/// Showcases P1 Phase 2 (#14 Modal/Dialog, #15 BottomSheet, #16 Toast/Snackbar, #17 TopBar & BottomNavBar).
 pub fn main() -> u8 {
     provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow } {
         if !exten.gpu_metal.init(1120, 920, c"Bleed Engine - Mobile Preview") {
@@ -54,6 +70,7 @@ pub fn main() -> u8 {
         let dl_overlay = exten.ui.UiDrawList.with_capacity(64)
         let clip_stack = exten.ui.ClipStack.with_capacity(8)
         let a11y = exten.ui.A11yTree.with_capacity(32)
+        let tab_labels: Vec<str> = ["Home", "Activity", "Settings"]
 
         let input = exten.input.InputState.new()
         let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
@@ -64,11 +81,11 @@ pub fn main() -> u8 {
         let show_guides: bool = true
         let font_scale: f32 = 1.0
 
-        let toggle = exten.ui.ToggleSwitch.on()
-        let checkbox = exten.ui.Checkbox.checked()
-        let radio = exten.ui.RadioGroup.new(2, 1)
-        let slider = exten.ui.Slider.new(0.0, 100.0, 65.0)
-        let spinner = exten.ui.Spinner.new()
+        let active_tab: u32 = 0
+        let modal = exten.ui.ModalDialog.closed()
+        let sheet = exten.ui.BottomSheet.closed(228.0)
+        let toast = exten.ui.ToastState.hidden()
+        let toast_msg = "Draft deleted"
 
         let was_touching: bool = false
         let last_ns = std.perf.now_ns()
@@ -82,8 +99,7 @@ pub fn main() -> u8 {
             let my: f32 = 0.0
             let buttons: u8 = 0
 
-            spinner.running = checkbox.checked
-            let busy = touch.is_down() || toggle.is_active() || checkbox.is_active() || radio.is_active() || spinner.is_active() || slider.dragging
+            let busy = touch.is_down() || modal.is_active() || sheet.is_active() || toast.is_active()
             if busy {
                 exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
             } else {
@@ -157,33 +173,22 @@ pub fn main() -> u8 {
                 0.0,
             )
             let screen_root = exten.ui.ScreenRoot.new(vp.screen, insets, m)
-            let content = screen_root.content_rect(exten.ui.UIPadding.all(16.0))
+            let safe = screen_root.safe_rect()
+            let r_top = exten.ui.top_bar_rect(safe, m)
+            let r_bot = exten.ui.bottom_nav_rect(safe, m)
 
-            let header_h = m.dp(28.0)
-            let gap_sm = m.dp(8.0)
-            let gap_lg = m.dp(16.0)
-            let prog_h = m.dp(4.0)
+            let pad = m.dp(16.0)
             let row_h = m.dp(56.0)
-            let slider_row_h = m.dp(72.0)
-            let row_pad_x = m.dp(16.0)
-            let cta_h = m.min_touch_target()
+            let r_caption = exten.ui.UiRect.new(safe.x + pad, r_top.y + r_top.h + pad, safe.w - pad * 2.0, m.dp(24.0))
+            let r_card = exten.ui.UiRect.new(safe.x + pad, r_caption.y + r_caption.h + m.dp(12.0), safe.w - pad * 2.0, row_h * 3.0)
 
-            let r_header = exten.ui.UiRect.new(content.x, content.y, content.w, header_h)
-            let r_prog = exten.ui.UiRect.new(content.x, r_header.y + r_header.h + gap_sm, content.w, prog_h)
-            let card_h = row_h * 3.0 + slider_row_h
-            let r_card = exten.ui.UiRect.new(content.x, r_prog.y + r_prog.h + gap_lg, content.w, card_h)
-            let r_sync_card = exten.ui.UiRect.new(content.x, r_card.y + r_card.h + gap_lg, content.w, row_h)
-            let r_cta = exten.ui.UiRect.new(content.x, content.y + content.h - cta_h, content.w, cta_h)
+            let top_act_sz = m.sp(13.0)
+            let top_act_w = exten.font.measure_text(font_atlas, "Toast", top_act_sz) + m.dp(24.0)
+            let r_top_action = exten.ui.UiRect.new(r_top.x + r_top.w - pad - top_act_w, r_top.y + (r_top.h - m.dp(34.0)) * 0.5, top_act_w, m.dp(34.0))
 
-            let r_toggle = exten.ui.UiRect.new(r_card.x + r_card.w - row_pad_x - m.dp(44.0), r_card.y + (row_h - m.dp(44.0)) * 0.5, m.dp(44.0), m.dp(44.0))
-            let r_check = exten.ui.UiRect.new(r_card.x + r_card.w - row_pad_x - m.dp(36.0), r_card.y + row_h + (row_h - m.dp(36.0)) * 0.5, m.dp(36.0), m.dp(36.0))
-
-            let ry_radio = r_card.y + row_h * 2.0
-            let r_radio_high = exten.ui.UiRect.new(r_card.x + r_card.w - row_pad_x - m.dp(24.0), ry_radio + (row_h - m.dp(24.0)) * 0.5, m.dp(24.0), m.dp(24.0))
-            let r_radio_low = exten.ui.UiRect.new(r_radio_high.x - m.dp(88.0), ry_radio + (row_h - m.dp(24.0)) * 0.5, m.dp(24.0), m.dp(24.0))
-
-            let ry_slider = r_card.y + row_h * 3.0
-            let r_slider = exten.ui.UiRect.new(r_card.x + row_pad_x, ry_slider + m.dp(34.0), r_card.w - row_pad_x * 2.0, m.dp(28.0))
+            let r_sheet = sheet.sheet_rect(vp.screen, m)
+            let r_modal_layout = exten.ui.compute_modal_layout(vp.screen, m, modal.anim_t)
+            let r_toast = exten.ui.toast_rect(safe, 68.0, m, toast.anim_t)
 
             // Translate mouse into simulated Android touch events inside `vp.screen`.
             touch.begin_frame(dt)
@@ -194,51 +199,81 @@ pub fn main() -> u8 {
             if ptr.just_clicked && in_phone {
                 touch.feed_down(1, px, py)
                 was_touching = true
-                if exten.ui.hit_test_slider(r_slider, input.mouse.x, input.mouse.y, m) {
-                    slider.begin_drag(input.mouse.x, r_slider)
+                if sheet.open && r_sheet.contains(input.mouse.x, input.mouse.y) {
+                    sheet.begin_drag()
                 }
             } else if was_touching && ptr.down {
                 touch.feed_move(1, px, py, dt)
-                if slider.dragging {
-                    slider.set_from_x(input.mouse.x, r_slider)
-                }
             } else if was_touching && !ptr.down {
                 touch.feed_up(1, px, py)
                 was_touching = false
-                slider.end_drag()
-            }
-
-            if touch.gestures.tapped && !slider.dragging {
-                let tap_hx = vp.phone_to_host_x(touch.gestures.tap_x)
-                let tap_hy = vp.phone_to_host_y(touch.gestures.tap_y)
-                if r_cta.contains(tap_hx, tap_hy) {
-                    toggle.checked = false
-                    checkbox.checked = false
-                    radio.select(0)
-                    slider.set_value(50.0)
-                } else if exten.ui.hit_test_toggle(r_toggle, tap_hx, tap_hy, m) {
-                    let _ = toggle.toggle()
-                } else if exten.ui.hit_test_checkbox(r_check, tap_hx, tap_hy, m) {
-                    let _ = checkbox.toggle()
-                } else if exten.ui.hit_test_radio(r_radio_low, tap_hx, tap_hy, m) {
-                    radio.select(0)
-                } else if exten.ui.hit_test_radio(r_radio_high, tap_hx, tap_hy, m) {
-                    radio.select(1)
+                if sheet.dragging {
+                    sheet.end_drag(m)
                 }
             }
 
-            let _ = toggle.tick(dt)
-            let _ = checkbox.tick(dt)
-            let _ = radio.tick(dt)
-            spinner.running = checkbox.checked
-            let _ = spinner.tick(dt)
+            if touch.gestures.dragging && sheet.dragging {
+                sheet.apply_drag(touch.gestures.drag_dy * vp.scale)
+            }
 
-            let active_count: u32 = 0
-            if toggle.checked { active_count += 1 }
-            if checkbox.checked { active_count += 1 }
-            if radio.is_selected(1) { active_count += 1 }
-            if slider.value > 0.0 { active_count += 1 }
-            let progress = active_count.to_f32() / 4.0
+            if touch.gestures.tapped {
+                let tap_hx = vp.phone_to_host_x(touch.gestures.tap_x)
+                let tap_hy = vp.phone_to_host_y(touch.gestures.tap_y)
+
+                if modal.open {
+                    if r_modal_layout.confirm_btn.contains(tap_hx, tap_hy) {
+                        modal.dismiss()
+                        toast_msg = "Draft deleted"
+                        toast.show_with_action(3.5)
+                    } else if r_modal_layout.cancel_btn.contains(tap_hx, tap_hy) || !r_modal_layout.card.contains(tap_hx, tap_hy) {
+                        modal.dismiss()
+                    }
+                } else if sheet.open {
+                    if !r_sheet.contains(tap_hx, tap_hy) {
+                        sheet.dismiss()
+                    } else {
+                        let s_btn1 = exten.ui.UiRect.new(r_sheet.x + pad, r_sheet.y + m.dp(40.0), r_sheet.w - pad * 2.0, m.dp(52.0))
+                        let s_btn2 = exten.ui.UiRect.new(r_sheet.x + pad, s_btn1.y + s_btn1.h + m.dp(12.0), r_sheet.w - pad * 2.0, m.dp(52.0))
+                        if s_btn1.contains(tap_hx, tap_hy) {
+                            sheet.dismiss()
+                            toast_msg = "Link copied"
+                            toast.show(2.5)
+                        } else if s_btn2.contains(tap_hx, tap_hy) {
+                            sheet.dismiss()
+                            modal.show()
+                        }
+                    }
+                } else if toast.visible && toast.has_action && r_toast.contains(tap_hx, tap_hy) {
+                    toast.dismiss()
+                    toast_msg = "Restored"
+                    toast.show(2.0)
+                } else if m.ensure_touch_rect(r_top_action).contains(tap_hx, tap_hy) {
+                    toast_msg = "Saved changes"
+                    toast.show_with_action(3.5)
+                } else if r_bot.contains(tap_hx, tap_hy) {
+                    for ti in 0..3u32 {
+                        let tr = exten.ui.bottom_nav_tab_rect(r_bot, ti, 3)
+                        if tr.contains(tap_hx, tap_hy) {
+                            active_tab = ti
+                            break
+                        }
+                    }
+                } else if r_card.contains(tap_hx, tap_hy) {
+                    let row_idx = ((tap_hy - r_card.y) / row_h).to_u64()
+                    if row_idx == 0 {
+                        modal.show()
+                    } else if row_idx == 1 {
+                        sheet.show()
+                    } else {
+                        toast_msg = "Saved changes"
+                        toast.show_with_action(3.5)
+                    }
+                }
+            }
+
+            let _ = modal.tick(dt)
+            let _ = sheet.tick(dt)
+            let _ = toast.tick(dt)
 
             // Build draw lists.
             a11y.clear()
@@ -247,7 +282,7 @@ pub fn main() -> u8 {
             dl_overlay.clear()
             clip_stack.clear()
 
-            // 1. Host toolbar (flat surface + single 1px bottom divider).
+            // 1. Host toolbar.
             dl_chrome.push_rect(exten.ui.UiRect.new(0.0, 0.0, host_w, toolbar_h), host_theme.surface.r, host_theme.surface.g, host_theme.surface.b, 1.0)
             dl_chrome.push_rect(exten.ui.UiRect.new(0.0, toolbar_h - 1.0, host_w, 1.0), host_theme.border.r, host_theme.border.g, host_theme.border.b, 1.0)
 
@@ -261,128 +296,74 @@ pub fn main() -> u8 {
 
             exten.mobile_sim.draw_phone_bezel(mut dl_chrome, vp, profile)
 
-            // 2. ScreenRoot bars + Header + ProgressBar.
+            // 2. ScreenRoot bars + TopBar + BottomNavBar.
             exten.ui.draw_screen_root_bars(mut dl_phone, screen_root, theme)
+            let _ = exten.ui.draw_top_bar(mut dl_phone, font_atlas, r_top, "Workspace", "Toast", theme, mut a11y)
 
-            let title_sz = m.sp(20.0)
-            let meta_sz = m.sp(13.0)
-            let row_sz = m.sp(14.0)
+            let cap_sz = m.sp(13.0)
+            let cap_txt = "Active tab: ${tab_title(active_tab)}"
             exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Controls",
-                r_header.x, r_header.y + (r_header.h - title_sz) * 0.5, title_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            let count_txt = "$active_count of 4"
-            let count_w = exten.font.measure_text(font_atlas, count_txt, meta_sz)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, count_txt,
-                r_header.x + r_header.w - count_w,
-                r_header.y + (r_header.h - meta_sz) * 0.5, meta_sz,
+                mut dl_phone, font_atlas, cap_txt,
+                r_caption.x, r_caption.y + (r_caption.h - cap_sz) * 0.5, cap_sz,
                 theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
             )
-            exten.ui.draw_progress_bar(mut dl_phone, r_prog, progress, theme)
 
-            // 3. Main grouped card (single quiet 1px hairline border).
             let card_rad = m.dp(theme.radius_lg)
             exten.ui.draw_rounded_panel(mut dl_phone, r_card, card_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
             exten.ui.draw_stroke(mut dl_phone, r_card, card_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
 
-            // Row 0: Toggle switch
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Notifications",
-                r_card.x + row_pad_x, r_card.y + (row_h - row_sz) * 0.5, row_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            exten.ui.draw_toggle(mut dl_phone, r_toggle, toggle, theme)
-            exten.ui.push_toggle_a11y(mut a11y, 1, "Notifications", r_toggle, toggle, m)
-            dl_phone.push_rect(exten.ui.UiRect.new(r_card.x, r_card.y + row_h - 1.0, r_card.w, 1.0), theme.border.r, theme.border.g, theme.border.b, 1.0)
+            let row_sz = m.sp(14.0)
+            for ri in 0..3u64 {
+                let ry = r_card.y + row_h * ri.to_f32()
+                exten.ui.draw_label(
+                    mut dl_phone, font_atlas, menu_row_label(ri),
+                    r_card.x + pad, ry + (row_h - row_sz) * 0.5, row_sz,
+                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                )
+                if ri + 1 < 3u64 {
+                    dl_phone.push_rect(
+                        exten.ui.UiRect.new(r_card.x, ry + row_h - 1.0, r_card.w, 1.0),
+                        theme.border.r, theme.border.g, theme.border.b, 1.0,
+                    )
+                }
+            }
 
-            // Row 1: Checkbox
-            let ry1 = r_card.y + row_h
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Auto sync",
-                r_card.x + row_pad_x, ry1 + (row_h - row_sz) * 0.5, row_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            exten.ui.draw_checkbox(mut dl_phone, r_check, checkbox, theme)
-            exten.ui.push_checkbox_a11y(mut a11y, 2, "Auto sync", r_check, checkbox, m)
-            dl_phone.push_rect(exten.ui.UiRect.new(r_card.x, ry1 + row_h - 1.0, r_card.w, 1.0), theme.border.r, theme.border.g, theme.border.b, 1.0)
+            exten.ui.draw_bottom_nav_bar(mut dl_phone, font_atlas, r_bot, tab_labels.view_of(), active_tab, theme, mut a11y)
 
-            // Row 2: RadioGroup (Low / High)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Quality",
-                r_card.x + row_pad_x, ry_radio + (row_h - row_sz) * 0.5, row_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            let low_w = exten.font.measure_text(font_atlas, "Low", meta_sz)
-            let high_w = exten.font.measure_text(font_atlas, "High", meta_sz)
-            exten.ui.draw_radio(mut dl_phone, r_radio_low, radio, 0, theme)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Low",
-                r_radio_low.x - low_w - m.dp(6.0), ry_radio + (row_h - meta_sz) * 0.5, meta_sz,
-                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
-            )
-            exten.ui.draw_radio(mut dl_phone, r_radio_high, radio, 1, theme)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "High",
-                r_radio_high.x - high_w - m.dp(6.0), ry_radio + (row_h - meta_sz) * 0.5, meta_sz,
-                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
-            )
-            exten.ui.push_radio_a11y(mut a11y, 3, "Low quality", r_radio_low, radio, 0, m)
-            exten.ui.push_radio_a11y(mut a11y, 4, "High quality", r_radio_high, radio, 1, m)
-            dl_phone.push_rect(exten.ui.UiRect.new(r_card.x, ry_radio + row_h - 1.0, r_card.w, 1.0), theme.border.r, theme.border.g, theme.border.b, 1.0)
+            // 3. Overlays: Toast, BottomSheet, ModalDialog.
+            if toast.is_visible() {
+                let _ = exten.ui.draw_toast(mut dl_phone, font_atlas, r_toast, toast, toast_msg, "Undo", theme, mut a11y)
+            }
 
-            // Row 3: Slider
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, "Volume",
-                r_card.x + row_pad_x, ry_slider + m.dp(12.0), row_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            let vol_int = (slider.value + 0.5).to_u32()
-            let vol_txt = "$vol_int%"
-            let vol_w = exten.font.measure_text(font_atlas, vol_txt, meta_sz)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, vol_txt,
-                r_card.x + r_card.w - row_pad_x - vol_w, ry_slider + m.dp(12.0), meta_sz,
-                theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, 1.0,
-            )
-            exten.ui.draw_slider(mut dl_phone, r_slider, slider, theme)
-            exten.ui.push_slider_a11y(mut a11y, 5, "Volume", r_slider, slider, m)
+            if sheet.is_visible() {
+                let s_inner = exten.ui.draw_bottom_sheet_chrome(mut dl_phone, vp.screen, sheet, theme)
+                let s_btn1 = exten.ui.UiRect.new(s_inner.x, s_inner.y + m.dp(16.0), s_inner.w, m.dp(52.0))
+                let s_btn2 = exten.ui.UiRect.new(s_inner.x, s_btn1.y + s_btn1.h + m.dp(12.0), s_inner.w, m.dp(52.0))
+                exten.ui.draw_rounded_panel(mut dl_phone, s_btn1, m.dp(theme.radius_md), theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+                exten.ui.draw_label(
+                    mut dl_phone, font_atlas, "Copy link",
+                    s_btn1.x + pad, s_btn1.y + (s_btn1.h - row_sz) * 0.5, row_sz,
+                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                )
+                exten.ui.draw_rounded_panel(mut dl_phone, s_btn2, m.dp(theme.radius_md), theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+                exten.ui.draw_label(
+                    mut dl_phone, font_atlas, "Delete draft",
+                    s_btn2.x + pad, s_btn2.y + (s_btn2.h - row_sz) * 0.5, row_sz,
+                    theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+                )
+            }
 
-            // 4. Activity spinner card.
-            exten.ui.draw_rounded_panel(mut dl_phone, r_sync_card, card_rad, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
-            exten.ui.draw_stroke(mut dl_phone, r_sync_card, card_rad, 1.0, theme.border.r, theme.border.g, theme.border.b, 1.0)
-            let sync_lbl = if checkbox.checked { "Background sync" } else { "Sync paused" }
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, sync_lbl,
-                r_sync_card.x + row_pad_x, r_sync_card.y + (r_sync_card.h - row_sz) * 0.5, row_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            let sp_sz = m.dp(24.0)
-            exten.ui.draw_spinner(
-                mut dl_phone,
-                exten.ui.UiRect.new(r_sync_card.x + r_sync_card.w - row_pad_x - sp_sz, r_sync_card.y + (r_sync_card.h - sp_sz) * 0.5, sp_sz, sp_sz),
-                spinner, theme,
-            )
-
-            // 5. Primary bottom CTA (flat accent, no stroke).
-            let tap_hx_cur = vp.phone_to_host_x(touch.x())
-            let tap_hy_cur = vp.phone_to_host_y(touch.y())
-            let cta_pressed = touch.is_down() && r_cta.contains(tap_hx_cur, tap_hy_cur)
-            let cta_col = if cta_pressed { theme.accent_pressed } else { theme.accent }
-            exten.ui.draw_rounded_panel(mut dl_phone, r_cta, m.dp(theme.radius_md), cta_col.r, cta_col.g, cta_col.b, 1.0)
-            let cta_txt = "Reset controls"
-            let cta_sz = m.sp(15.0)
-            let cta_tw = exten.font.measure_text(font_atlas, cta_txt, cta_sz)
-            exten.ui.draw_label(
-                mut dl_phone, font_atlas, cta_txt,
-                r_cta.x + (r_cta.w - cta_tw) * 0.5, r_cta.y + (r_cta.h - cta_sz) * 0.5, cta_sz,
-                theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
-            )
-            a11y.push(exten.ui.A11yNode {
-                id: 6, role: .Button, label: cta_txt,
-                bounds: r_cta, enabled: true, focused: false, checked: false,
-            })
+            if modal.is_visible() {
+                let mc = exten.ui.ModalContent {
+                    title: "Delete draft",
+                    message: "This cannot be undone",
+                    cancel_label: "Cancel",
+                    confirm_label: "Delete",
+                }
+                let _ = exten.ui.draw_modal_dialog(
+                    mut dl_phone, font_atlas, vp.screen, modal, mc, theme, mut a11y,
+                )
+            }
 
             exten.mobile_sim.draw_safe_area_overlay(mut dl_overlay, vp, profile, show_guides)
             exten.mobile_sim.draw_touch_cursor(mut dl_overlay, vp, touch, input.mouse.x, input.mouse.y)

@@ -1,0 +1,122 @@
+namespace exten.ui
+
+pub fn top_bar_rect(safe_area: UiRect, metrics: UiMetrics) -> UiRect {
+    UiRect.new(safe_area.x, safe_area.y, safe_area.w, metrics.dp(56.0))
+}
+
+/// Draws a flat `56dp` top app bar with quiet bottom hairline and optional right action button.
+pub fn draw_top_bar(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    rect: UiRect,
+    title: str,
+    action_label: str,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) -> UiRect {
+    let m = theme.metrics
+    dl.push_rect(rect, theme.bg.r, theme.bg.g, theme.bg.b, 1.0)
+    dl.push_rect(UiRect.new(rect.x, rect.y + rect.h - 1.0, rect.w, 1.0), theme.border.r, theme.border.g, theme.border.b, 1.0)
+
+    let pad_x = m.dp(16.0)
+    let title_sz = m.sp(18.0)
+    draw_label(
+        mut dl, atlas, title,
+        rect.x + pad_x, rect.y + (rect.h - title_sz) * 0.5, title_sz,
+        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+    )
+    a11y.push(A11yNode {
+        id: 300, role: .Text, label: title.clone(),
+        bounds: rect, enabled: true, focused: false, checked: false,
+    })
+
+    if action_label.len() > 0 {
+        let act_sz = m.sp(13.0)
+        let tw = exten.font.measure_text(atlas, action_label, act_sz)
+        let btn_w = tw + m.dp(24.0)
+        let btn_h = m.dp(34.0)
+        let btn_r = UiRect.new(rect.x + rect.w - pad_x - btn_w, rect.y + (rect.h - btn_h) * 0.5, btn_w, btn_h)
+        draw_rounded_panel(
+            mut dl, btn_r, m.dp(theme.radius_sm),
+            theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0,
+        )
+        draw_label(
+            mut dl, atlas, action_label,
+            btn_r.x + (btn_r.w - tw) * 0.5,
+            btn_r.y + (btn_r.h - act_sz) * 0.5,
+            act_sz,
+            theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, 1.0,
+        )
+        a11y.push(A11yNode {
+            id: 301, role: .Button, label: action_label.clone(),
+            bounds: m.ensure_touch_rect(btn_r), enabled: true, focused: false, checked: false,
+        })
+        return btn_r
+    }
+
+    UiRect.new(0.0, 0.0, 0.0, 0.0)
+}
+
+pub fn bottom_nav_rect(safe_area: UiRect, metrics: UiMetrics) -> UiRect {
+    let h = metrics.dp(56.0)
+    UiRect.new(safe_area.x, safe_area.y + safe_area.h - h, safe_area.w, h)
+}
+
+pub fn bottom_nav_tab_rect(bar: UiRect, index: u32, count: u32) -> UiRect {
+    if count == 0 {
+        return bar
+    }
+    let tw = bar.w / count.to_f32()
+    UiRect.new(bar.x + tw * index.to_f32(), bar.y, tw, bar.h)
+}
+
+/// Draws a flat `56dp` bottom navigation bar with quiet top hairline and active crimson indicator.
+pub fn draw_bottom_nav_bar(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    bar: UiRect,
+    labels: [str],
+    selected: u32,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) {
+    let m = theme.metrics
+    let count = labels.len().to_u32()
+    if count == 0 {
+        return
+    }
+
+    dl.push_rect(bar, theme.surface.r, theme.surface.g, theme.surface.b, 1.0)
+    dl.push_rect(UiRect.new(bar.x, bar.y, bar.w, 1.0), theme.border.r, theme.border.g, theme.border.b, 1.0)
+
+    let lbl_sz = m.sp(12.5)
+    let ind_w = m.dp(24.0)
+    let ind_h = m.dp(3.0)
+
+    for i in 0..labels.len() {
+        let idx = i.to_u32()
+        let tab = bottom_nav_tab_rect(bar, idx, count)
+        let is_sel = idx == selected
+        if is_sel {
+            draw_rounded_panel(
+                mut dl,
+                UiRect.new(tab.x + (tab.w - ind_w) * 0.5, tab.y + m.dp(8.0), ind_w, ind_h),
+                ind_h * 0.5,
+                theme.accent.r, theme.accent.g, theme.accent.b, 1.0,
+            )
+        }
+        let fg = if is_sel { theme.text_primary } else { theme.text_secondary }
+        let lw = exten.font.measure_text(atlas, labels[i], lbl_sz)
+        draw_label(
+            mut dl, atlas, labels[i],
+            tab.x + (tab.w - lw) * 0.5,
+            tab.y + m.dp(22.0),
+            lbl_sz,
+            fg.r, fg.g, fg.b, 1.0,
+        )
+        a11y.push(A11yNode {
+            id: 320 + i, role: .Button, label: labels[i].clone(),
+            bounds: tab, enabled: true, focused: false, checked: is_sel,
+        })
+    }
+}

@@ -1,0 +1,163 @@
+namespace exten.ui
+
+/// Animated centered confirmation modal / dialog state.
+@derive(Copy)
+pub struct ModalDialog {
+    pub open: bool
+    pub anim_t: f32
+}
+
+pub fn ModalDialog.closed() -> ModalDialog {
+    ModalDialog { open: false, anim_t: 0.0 }
+}
+
+pub fn ModalDialog.show(mut m: ModalDialog) {
+    m.open = true
+}
+
+pub fn ModalDialog.dismiss(mut m: ModalDialog) {
+    m.open = false
+}
+
+pub fn ModalDialog.is_visible(m: ModalDialog) -> bool {
+    m.open || m.anim_t > 0.005
+}
+
+pub fn ModalDialog.is_active(m: ModalDialog) -> bool {
+    let target = if m.open { 1.0 } else { 0.0 }
+    (m.anim_t - target).abs() > 0.005
+}
+
+pub fn ModalDialog.tick(mut m: ModalDialog, dt: f32) -> bool {
+    let target = if m.open { 1.0 } else { 0.0 }
+    let diff = target - m.anim_t
+    if diff.abs() <= 0.005 {
+        m.anim_t = target
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let alpha = step * 14.0
+    let factor = if alpha > 1.0 { 1.0 } else { alpha }
+    m.anim_t += diff * factor
+    if (target - m.anim_t).abs() <= 0.005 {
+        m.anim_t = target
+        return false
+    }
+    true
+}
+
+/// Computed card and action button rectangles for a `ModalDialog`.
+@derive(Copy)
+pub struct ModalLayout {
+    pub card: UiRect
+    pub cancel_btn: UiRect
+    pub confirm_btn: UiRect
+}
+
+pub fn compute_modal_layout(viewport: UiRect, metrics: UiMetrics, anim_t: f32) -> ModalLayout {
+    let max_w = viewport.w - metrics.dp(48.0)
+    let card_w = if max_w < metrics.dp(320.0) {
+        if max_w > metrics.dp(180.0) { max_w } else { viewport.w }
+    } else {
+        metrics.dp(320.0)
+    }
+    let card_h = metrics.dp(168.0)
+    let rise = (1.0 - anim_t) * metrics.dp(12.0)
+    let cx = viewport.x + (viewport.w - card_w) * 0.5
+    let cy = viewport.y + (viewport.h - card_h) * 0.5 + rise
+    let card = UiRect.new(cx, cy, card_w, card_h)
+
+    let pad = metrics.dp(16.0)
+    let gap = metrics.dp(12.0)
+    let btn_h = metrics.min_touch_target()
+    let btn_w = (card_w - pad * 2.0 - gap) * 0.5
+    let by = cy + card_h - pad - btn_h
+    let cancel_btn = UiRect.new(cx + pad, by, btn_w, btn_h)
+    let confirm_btn = UiRect.new(cx + pad + btn_w + gap, by, btn_w, btn_h)
+
+    ModalLayout { card, cancel_btn, confirm_btn }
+}
+
+/// Grouped text labels for a `ModalDialog`.
+pub struct ModalContent {
+    pub title: str
+    pub message: str
+    pub cancel_label: str
+    pub confirm_label: str
+}
+
+/// Draws a flat graphite modal dialog over a dimmed scrim and returns its interactive layout.
+pub fn draw_modal_dialog(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    viewport: UiRect,
+    modal: ModalDialog,
+    content: ModalContent,
+    theme: UiTheme,
+    mut a11y: A11yTree,
+) -> ModalLayout {
+    let m = theme.metrics
+    let t = modal.anim_t
+    let layout = compute_modal_layout(viewport, m, t)
+
+    dl.push_rect(viewport, 0.0, 0.0, 0.0, 0.58 * t)
+
+    let rad = m.dp(theme.radius_lg)
+    draw_rounded_panel(mut dl, layout.card, rad, theme.surface.r, theme.surface.g, theme.surface.b, t)
+    draw_stroke(mut dl, layout.card, rad, 1.0, theme.border.r, theme.border.g, theme.border.b, t)
+
+    let pad = m.dp(20.0)
+    let title_sz = m.sp(17.0)
+    let msg_sz = m.sp(13.0)
+    draw_label(
+        mut dl, atlas, content.title,
+        layout.card.x + pad, layout.card.y + pad, title_sz,
+        theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, t,
+    )
+    draw_label(
+        mut dl, atlas, content.message,
+        layout.card.x + pad, layout.card.y + pad + m.dp(32.0), msg_sz,
+        theme.text_secondary.r, theme.text_secondary.g, theme.text_secondary.b, t,
+    )
+
+    let btn_rad = m.dp(theme.radius_md)
+    let btn_sz = m.sp(14.0)
+    draw_rounded_panel(
+        mut dl, layout.cancel_btn, btn_rad,
+        theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, t,
+    )
+    let cw = exten.font.measure_text(atlas, content.cancel_label, btn_sz)
+    draw_label(
+        mut dl, atlas, content.cancel_label,
+        layout.cancel_btn.x + (layout.cancel_btn.w - cw) * 0.5,
+        layout.cancel_btn.y + (layout.cancel_btn.h - btn_sz) * 0.5,
+        btn_sz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, t,
+    )
+
+    draw_rounded_panel(
+        mut dl, layout.confirm_btn, btn_rad,
+        theme.accent.r, theme.accent.g, theme.accent.b, t,
+    )
+    let okw = exten.font.measure_text(atlas, content.confirm_label, btn_sz)
+    draw_label(
+        mut dl, atlas, content.confirm_label,
+        layout.confirm_btn.x + (layout.confirm_btn.w - okw) * 0.5,
+        layout.confirm_btn.y + (layout.confirm_btn.h - btn_sz) * 0.5,
+        btn_sz, theme.text_primary.r, theme.text_primary.g, theme.text_primary.b, t,
+    )
+
+    a11y.push(A11yNode {
+        id: 200, role: .Modal, label: content.title.clone(),
+        bounds: layout.card, enabled: modal.open, focused: modal.open, checked: false,
+    })
+    a11y.push(A11yNode {
+        id: 201, role: .Button, label: content.cancel_label.clone(),
+        bounds: layout.cancel_btn, enabled: modal.open, focused: false, checked: false,
+    })
+    a11y.push(A11yNode {
+        id: 202, role: .Button, label: content.confirm_label.clone(),
+        bounds: layout.confirm_btn, enabled: modal.open, focused: false, checked: false,
+    })
+
+    layout
+}
