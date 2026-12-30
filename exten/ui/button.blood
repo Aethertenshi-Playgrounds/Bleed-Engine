@@ -1,0 +1,43 @@
+namespace exten.ui
+
+/// Pointer state in backing framebuffer pixels passed into interactive widgets.
+@derive(Copy)
+pub struct UiPointer {
+    pub x: f32
+    pub y: f32
+    pub down: bool
+    pub just_clicked: bool
+}
+
+/// Draws a clickable button with hover/press feedback and centered SDF/MSDF text.
+/// Returns `true` on the frame the button is clicked.
+pub fn draw_button(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    rect: UiRect,
+    label: str,
+    font_size: f32,
+    ptr: UiPointer,
+) -> bool {
+    let hovered = rect.contains(ptr.x, ptr.y)
+    let pressed = hovered && ptr.down
+
+    if pressed {
+        dl.push_rect(rect, 0.22, 0.44, 0.72, 0.96)
+    } else if hovered {
+        dl.push_rect(rect, 0.24, 0.34, 0.50, 0.94)
+    } else {
+        dl.push_rect(rect, 0.16, 0.20, 0.28, 0.90)
+    }
+
+    // Subtle border
+    dl.push_rect(UiRect.new(rect.x, rect.y, rect.w, 1.5), 0.45, 0.56, 0.74, 0.85)
+    dl.push_rect(UiRect.new(rect.x, rect.y + rect.h - 1.5, rect.w, 1.5), 0.45, 0.56, 0.74, 0.85)
+
+    let text_w = exten.font.measure_text(atlas, label, font_size)
+    let tx = rect.x + (rect.w - text_w) * 0.5
+    let ty = rect.y + (rect.h - font_size) * 0.5
+    draw_label(mut dl, atlas, label, tx, ty, font_size, 0.95, 0.97, 1.0, 1.0)
+
+    hovered && ptr.just_clicked
+}

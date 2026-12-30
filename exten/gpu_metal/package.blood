@@ -5,14 +5,15 @@ Package {
         Dep { name: "core" },
         Dep { name: "exten.mesh" },
         Dep { name: "exten.light" },
+        Dep { name: "exten.font" },
         Dep { name: "math", source: .Blood },
     ]
     ffi: .Some { value: Ffi {
         symbols: ["bleed_*"]
         macos: Link {
-            c_sources: ["metal_host.m"]
+            c_sources: ["metal_host.m", "font_mac.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Metal", "QuartzCore"]
+            frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics"]
         }
     } }
 }

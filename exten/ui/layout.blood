@@ -1,0 +1,48 @@
+namespace exten.ui
+
+/// Axis-aligned 2D rectangle in screen pixels (top-left origin).
+@derive(Copy)
+pub struct UiRect {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+pub fn UiRect.new(x: f32, y: f32, w: f32, h: f32) -> UiRect {
+    UiRect { x, y, w, h }
+}
+
+pub fn UiRect.contains(r: UiRect, px: f32, py: f32) -> bool {
+    px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h
+}
+
+pub fn UiRect.inset(r: UiRect, pad: f32) -> UiRect {
+    let iw = r.w - pad * 2.0
+    let ih = r.h - pad * 2.0
+    UiRect {
+        x: r.x + pad,
+        y: r.y + pad,
+        w: if iw < 0.0 { 0.0 } else { iw },
+        h: if ih < 0.0 { 0.0 } else { ih },
+    }
+}
+
+/// Simple vertical stack cursor for placing rows inside a panel.
+@derive(Copy)
+pub struct VStack {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub gap: f32
+}
+
+pub fn VStack.new(x: f32, y: f32, w: f32, gap: f32) -> VStack {
+    VStack { x, y, w, gap }
+}
+
+pub fn VStack.next_rect(mut s: VStack, h: f32) -> UiRect {
+    let r = UiRect { x: s.x, y: s.y, w: s.w, h }
+    s.y += h + s.gap
+    r
+}

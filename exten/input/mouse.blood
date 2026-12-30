@@ -1,14 +1,25 @@
 namespace exten.input
 
-/// Per-frame relative mouse motion and button states.
+/// Per-frame mouse position, relative motion, and button states.
 @derive(Copy)
 pub struct MouseState {
+    pub x: f32
+    pub y: f32
     pub dx: f32
     pub dy: f32
     pub left_down: bool
+    pub prev_left_down: bool
     pub right_down: bool
 }
 
 pub fn MouseState.new() -> MouseState {
-    MouseState { dx: 0.0, dy: 0.0, left_down: false, right_down: false }
+    MouseState {
+        x: 0.0,
+        y: 0.0,
+        dx: 0.0,
+        dy: 0.0,
+        left_down: false,
+        prev_left_down: false,
+        right_down: false,
+    }
 }

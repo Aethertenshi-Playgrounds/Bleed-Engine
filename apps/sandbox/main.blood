@@ -30,6 +30,19 @@ pub fn main() -> u8 {
 
         exten.gpu_metal.set_light(exten.light.SceneLight.daylight())
 
+        // Load Red Hat Mono (SIL OFL) into a 1024x512 GPU SDF atlas, falling back to built-in SDF.
+        let loaded_font = exten.gpu_metal.load_ttf_font(c"assets/fonts/RedHatMono/RedHatMono[wght].ttf")
+        let font_atlas = match loaded_font {
+            .Some(atlas) => atlas
+            .None => {
+                let fb = exten.font.build_default_sdf_atlas()
+                exten.gpu_metal.upload_ui_atlas(fb.width, fb.height, fb.pixels.view_of())
+                move fb
+            }
+        }
+        let ui_dl = exten.ui.UiDrawList.with_capacity(512)
+        let debug_stats = exten.debug.DebugStats.new()
+
         // Upload ground plane + 3 LOD meshes (octahedron -> pyramid -> cube).
         let ground_data = exten.mesh.plane(240.0, 240.0, math.Vec4.new(0.42, 0.66, 0.36, 1.0))
         let lod0_data = exten.mesh.octahedron(1.2, math.Vec4.ONE)
@@ -114,11 +127,15 @@ pub fn main() -> u8 {
             input.begin_frame()
             let dx: f32 = 0.0
             let dy: f32 = 0.0
+            let mx: f32 = 0.0
+            let my: f32 = 0.0
             let buttons: u8 = 0
             exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+            exten.gpu_metal.mouse_pos(mut mx, mut my)
             for i in 0..exten.input.KEY_COUNT {
                 input.set_key(i.to_u8(), raw_keys[i] != 0)
             }
+            input.set_mouse_pos(mx, my)
             input.set_mouse_left((buttons & 1) != 0)
             input.set_mouse_right((buttons & 2) != 0)
             input.add_mouse_delta(dx, dy)
@@ -127,7 +144,16 @@ pub fn main() -> u8 {
                 break
             }
 
-            if input.mouse.left_down || input.mouse.right_down {
+            let ui_ptr = exten.ui.UiPointer {
+                x: input.mouse.x,
+                y: input.mouse.y,
+                down: input.mouse.left_down,
+                just_clicked: input.left_just_clicked(),
+            }
+            ui_dl.clear()
+            let hud_hovered = exten.debug.draw_debug_hud(mut ui_dl, font_atlas, mut debug_stats, ui_ptr)
+
+            if !hud_hovered && (input.mouse.left_down || input.mouse.right_down) {
                 exten.camera.apply_look(mut cam, input.mouse.dx, input.mouse.dy, 0.005)
             }
 
@@ -172,15 +198,21 @@ pub fn main() -> u8 {
                     continue
                 }
 
-                let wb = entry.local_bounds.transform_by(model)
-                if !frustum.intersects_aabb(wb) {
-                    culled_count += 1
-                    continue
+                if debug_stats.culling_enabled {
+                    let wb = entry.local_bounds.transform_by(model)
+                    if !frustum.intersects_aabb(wb) {
+                        culled_count += 1
+                        continue
+                    }
                 }
 
-                let dist = entry.transform.position.distance(cam.position)
                 let prev = prev_lods[i]
-                let chosen = exten.lod.select_lod(prop_lod, dist, prev, 2.0)
+                let chosen = if debug_stats.lod_frozen {
+                    if prev is .Some(p) { Option.Some(p) } else { Option.Some(0u8) }
+                } else {
+                    let dist = entry.transform.position.distance(cam.position)
+                    exten.lod.select_lod(prop_lod, dist, prev, 2.0)
+                }
                 prev_lods[i] = chosen
 
                 if chosen is .Some(lvl) {
@@ -203,12 +235,21 @@ pub fn main() -> u8 {
             for draw in render_list.draws {
                 core.Renderer.submit(draw)
             }
+            exten.gpu_metal.submit_ui(ui_dl.quads.view_of())
             core.Renderer.end_frame()
+
+            debug_stats.frame_ms = dt * 1000.0
+            debug_stats.visible = vis_count
+            debug_stats.culled = culled_count
+            debug_stats.lod0 = l0_count
+            debug_stats.lod1 = l1_count
+            debug_stats.lod2 = l2_count
 
             frame_count += 1
             title_accum += dt
             if title_accum >= 0.25 {
                 let fps = (frame_count.to_f32() / title_accum).to_u64()
+                debug_stats.fps = fps
                 update_title(fps, vis_count, culled_count, l0_count, l1_count, l2_count)
                 frame_count = 0
                 title_accum = 0.0

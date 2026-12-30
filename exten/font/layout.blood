@@ -1,0 +1,48 @@
+namespace exten.font
+
+/// Measures the pixel width of a single line of text at `font_size` pixels tall.
+pub fn measure_text(atlas: FontAtlas, text: str, font_size: f32) -> f32 {
+    let x: f32 = 0.0
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if ch < 32 {
+            continue
+        }
+        let g = atlas.glyph_for(ch)
+        x += g.advance * font_size
+    }
+    x
+}
+
+/// Emits one textured SDF/MSDF `core.UiQuad` per printable byte in `text`.
+pub fn push_text_quads(
+    atlas: FontAtlas,
+    text: str,
+    x: f32,
+    y: f32,
+    font_size: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    mut out: Vec<core.UiQuad>,
+) {
+    let pen_x = x
+    let glyph_w = font_size * atlas.cell_aspect
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if ch < 32 {
+            continue
+        }
+        let gm = atlas.glyph_for(ch)
+        if ch != 32 {
+            out.push(core.UiQuad.glyph(
+                pen_x, y, glyph_w, font_size,
+                gm.u0, gm.v0, gm.u1, gm.v1,
+                r, g, b, a,
+                atlas.quad_kind,
+            ))
+        }
+        pen_x += gm.advance * font_size
+    }
+}

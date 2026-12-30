@@ -1,0 +1,17 @@
+namespace exten.debug
+
+test "debug hud emits quads and toggles culling on click" {
+    let atlas = exten.font.build_default_sdf_atlas()
+    let dl = exten.ui.UiDrawList.with_capacity(256)
+    let stats = DebugStats.new()
+    stats.fps = 60
+    stats.visible = 90
+    stats.culled = 135
+
+    // Click inside the CULLING button (x=42..426, y=182..224).
+    let click = exten.ui.UiPointer { x: 100.0, y: 200.0, down: true, just_clicked: true }
+    let captured = draw_debug_hud(mut dl, atlas, mut stats, click)
+    assert captured
+    assert !stats.culling_enabled
+    assert dl.len() > 20
+}

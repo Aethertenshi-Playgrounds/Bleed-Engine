@@ -1,0 +1,15 @@
+namespace exten.ui
+
+/// Draws a translucent dark panel with a subtle 1-pixel border.
+pub fn draw_panel(mut dl: UiDrawList, rect: UiRect, bg_alpha: f32) {
+    dl.push_rect(rect, 0.08, 0.10, 0.14, bg_alpha)
+    let br: f32 = 0.34
+    let bg: f32 = 0.42
+    let bb: f32 = 0.56
+    let ba: f32 = 0.70
+    // Top, bottom, left, right borders (2px for crisp Retina visibility).
+    dl.push_rect(UiRect.new(rect.x, rect.y, rect.w, 2.0), br, bg, bb, ba)
+    dl.push_rect(UiRect.new(rect.x, rect.y + rect.h - 2.0, rect.w, 2.0), br, bg, bb, ba)
+    dl.push_rect(UiRect.new(rect.x, rect.y, 2.0, rect.h), br, bg, bb, ba)
+    dl.push_rect(UiRect.new(rect.x + rect.w - 2.0, rect.y, 2.0, rect.h), br, bg, bb, ba)
+}

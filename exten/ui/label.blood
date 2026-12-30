@@ -1,0 +1,17 @@
+namespace exten.ui
+
+/// Draws a single-line SDF/MSDF text label into `dl`.
+pub fn draw_label(
+    mut dl: UiDrawList,
+    atlas: exten.font.FontAtlas,
+    text: str,
+    x: f32,
+    y: f32,
+    size: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    exten.font.push_text_quads(atlas, text, x, y, size, r, g, b, a, mut dl.quads)
+}

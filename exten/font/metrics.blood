@@ -1,0 +1,84 @@
+namespace exten.font
+
+/// UV rectangle and horizontal advance (in em units) for one glyph cell.
+@repr(C)
+@derive(Copy)
+pub struct GlyphMetrics {
+    pub u0: f32
+    pub v0: f32
+    pub u1: f32
+    pub v1: f32
+    pub advance: f32
+}
+
+/// CPU-side font atlas supporting both single-channel SDF and 3-channel MSDF RGBA8 textures.
+pub struct FontAtlas {
+    pub width: u32
+    pub height: u32
+    pub quad_kind: u32
+    pub pixels: Vec<u8>
+    pub glyphs: Vec<GlyphMetrics>
+    pub first_char: u8
+    pub cell_aspect: f32
+}
+
+/// Wraps a GPU-resident single-channel SDF atlas already uploaded by a platform backend.
+pub fn FontAtlas.from_gpu_sdf(
+    width: u32,
+    height: u32,
+    move glyphs: Vec<GlyphMetrics>,
+    first_char: u8,
+    cell_aspect: f32,
+) -> FontAtlas {
+    FontAtlas {
+        width,
+        height,
+        quad_kind: core.UI_QUAD_SDF,
+        pixels: [],
+        glyphs: move glyphs,
+        first_char,
+        cell_aspect,
+    }
+}
+
+/// Wraps a pre-baked MSDF RGBA8 atlas using the exact same contract as the built-in SDF atlas.
+pub fn FontAtlas.from_msdf_rgba(
+    width: u32,
+    height: u32,
+    move pixels: Vec<u8>,
+    move glyphs: Vec<GlyphMetrics>,
+    first_char: u8,
+    cell_aspect: f32,
+) -> FontAtlas {
+    FontAtlas {
+        width,
+        height,
+        quad_kind: core.UI_QUAD_MSDF,
+        pixels: move pixels,
+        glyphs: move glyphs,
+        first_char,
+        cell_aspect,
+    }
+}
+
+/// Looks up glyph metrics for an ASCII byte, falling back to `'?'` or index 0.
+pub fn FontAtlas.glyph_for(atlas: FontAtlas, ch: u8) -> GlyphMetrics {
+    let count = atlas.glyphs.len()
+    if count == 0 {
+        return GlyphMetrics { u0: 0.0, v0: 0.0, u1: 0.0, v1: 0.0, advance: 0.6 }
+    }
+    if ch >= atlas.first_char {
+        let idx = (ch - atlas.first_char).to_u64()
+        if idx < count {
+            return atlas.glyphs[idx]
+        }
+    }
+    let fallback_ch = 63u8 // '?'
+    if fallback_ch >= atlas.first_char {
+        let fb = (fallback_ch - atlas.first_char).to_u64()
+        if fb < count {
+            return atlas.glyphs[fb]
+        }
+    }
+    atlas.glyphs[0]
+}

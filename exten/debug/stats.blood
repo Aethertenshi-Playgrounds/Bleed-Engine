@@ -1,0 +1,72 @@
+namespace exten.debug
+
+/// Live engine stats and interactive debug toggles displayed in the HUD.
+@derive(Copy)
+pub struct DebugStats {
+    pub fps: u64
+    pub frame_ms: f32
+    pub visible: u64
+    pub culled: u64
+    pub lod0: u64
+    pub lod1: u64
+    pub lod2: u64
+    pub culling_enabled: bool
+    pub lod_frozen: bool
+}
+
+pub fn DebugStats.new() -> DebugStats {
+    DebugStats {
+        fps: 0,
+        frame_ms: 0.0,
+        visible: 0,
+        culled: 0,
+        lod0: 0,
+        lod1: 0,
+        lod2: 0,
+        culling_enabled: true,
+        lod_frozen: false,
+    }
+}
+
+/// Renders the top-left debug HUD panel and handles toggle button clicks.
+/// Returns `true` when the pointer is over the HUD panel (so the camera ignores clicks).
+pub fn draw_debug_hud(
+    mut dl: exten.ui.UiDrawList,
+    atlas: exten.font.FontAtlas,
+    mut stats: DebugStats,
+    ptr: exten.ui.UiPointer,
+) -> bool {
+    let panel_rect = exten.ui.UiRect.new(24.0, 24.0, 420.0, 290.0)
+    exten.ui.draw_panel(mut dl, panel_rect, 0.78)
+
+    let inner = panel_rect.inset(18.0)
+    let st = exten.ui.VStack.new(inner.x, inner.y, inner.w, 10.0)
+
+    let r_title = st.next_rect(28.0)
+    exten.ui.draw_label(mut dl, atlas, "BLEED ENGINE", r_title.x, r_title.y, 26.0, 0.98, 0.45, 0.42, 1.0)
+
+    let ms_int = stats.frame_ms.to_u64()
+    let ms_frac = ((stats.frame_ms - ms_int.to_f32()) * 10.0).to_u64()
+    let r_fps = st.next_rect(24.0)
+    exten.ui.draw_label(mut dl, atlas, "FPS: ${stats.fps} (${ms_int}.${ms_frac}ms)", r_fps.x, r_fps.y, 22.0, 0.92, 0.95, 1.0, 1.0)
+
+    let r_vis = st.next_rect(24.0)
+    exten.ui.draw_label(mut dl, atlas, "VIS: ${stats.visible}  CULLED: ${stats.culled}", r_vis.x, r_vis.y, 22.0, 0.78, 0.92, 0.80, 1.0)
+
+    let r_lod = st.next_rect(24.0)
+    exten.ui.draw_label(mut dl, atlas, "LOD 0:${stats.lod0}  1:${stats.lod1}  2:${stats.lod2}", r_lod.x, r_lod.y, 22.0, 0.75, 0.86, 0.98, 1.0)
+
+    let cull_label = if stats.culling_enabled { "CULLING: ON" } else { "CULLING: OFF" }
+    let r_btn1 = st.next_rect(42.0)
+    if exten.ui.draw_button(mut dl, atlas, r_btn1, cull_label, 20.0, ptr) {
+        stats.culling_enabled = !stats.culling_enabled
+    }
+
+    let lod_label = if stats.lod_frozen { "FREEZE LOD: ON" } else { "FREEZE LOD: OFF" }
+    let r_btn2 = st.next_rect(42.0)
+    if exten.ui.draw_button(mut dl, atlas, r_btn2, lod_label, 20.0, ptr) {
+        stats.lod_frozen = !stats.lod_frozen
+    }
+
+    panel_rect.contains(ptr.x, ptr.y)
+}

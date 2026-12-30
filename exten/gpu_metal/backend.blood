@@ -4,6 +4,7 @@ namespace exten.gpu_metal
 pub extern service MetalHost {
     fn window_init(width: u32, height: u32, title: std.ffi.CStr) -> bool = "bleed_window_init"
     fn window_poll(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) = "bleed_window_poll"
+    fn window_mouse_pos(mut x: f32, mut y: f32) = "bleed_window_mouse_pos"
     fn window_width() -> u32 = "bleed_window_width"
     fn window_height() -> u32 = "bleed_window_height"
     fn window_should_close() -> bool = "bleed_window_should_close"
@@ -13,6 +14,9 @@ pub extern service MetalHost {
     fn metal_set_light(light: exten.light.SceneLight) = "bleed_metal_set_light"
     fn metal_begin_frame(view_proj: math.Mat4, cam_x: f32, cam_y: f32, cam_z: f32) = "bleed_metal_begin_frame"
     fn metal_submit(mesh_id: u64, model: math.Mat4, r: f32, g: f32, b: f32, a: f32) = "bleed_metal_submit"
+    fn metal_upload_ui_atlas(w: u32, h: u32, rgba: [u8]) = "bleed_metal_upload_ui_atlas"
+    fn metal_load_ttf_sdf(path: std.ffi.CStr, mut glyphs: [exten.font.GlyphMetrics], mut out_w: u32, mut out_h: u32) -> bool = "bleed_metal_load_ttf_sdf"
+    fn metal_submit_ui(quads: [core.UiQuad]) = "bleed_metal_submit_ui"
     fn metal_end_frame() = "bleed_metal_end_frame"
 }
 
@@ -42,6 +46,32 @@ pub fn init(width: u32, height: u32, title: std.ffi.CStr) -> bool needs { MetalH
 
 pub fn poll_raw(mut keys: [u8], mut dx: f32, mut dy: f32, mut buttons: u8) needs { MetalHost } {
     MetalHost.window_poll(mut keys, mut dx, mut dy, mut buttons)
+}
+
+pub fn mouse_pos(mut x: f32, mut y: f32) needs { MetalHost } {
+    MetalHost.window_mouse_pos(mut x, mut y)
+}
+
+pub fn upload_ui_atlas(w: u32, h: u32, rgba: [u8]) needs { MetalHost } {
+    MetalHost.metal_upload_ui_atlas(w, h, rgba)
+}
+
+/// Loads a TrueType font into a GPU-resident 1024x512 single-channel SDF atlas via CoreText.
+pub fn load_ttf_font(path: std.ffi.CStr) -> Option<exten.font.FontAtlas> needs { MetalHost } {
+    let empty_glyph = exten.font.GlyphMetrics { u0: 0.0, v0: 0.0, u1: 0.0, v1: 0.0, advance: 0.5 }
+    let glyphs: Vec<exten.font.GlyphMetrics> = Vec.filled(95, empty_glyph)
+    let w: u32 = 0
+    let h: u32 = 0
+    let ok = MetalHost.metal_load_ttf_sdf(path, mut glyphs.items.slice_mut(0, 95), mut w, mut h)
+    if ok {
+        .Some(exten.font.FontAtlas.from_gpu_sdf(w, h, move glyphs, 32u8, 1.0))
+    } else {
+        .None
+    }
+}
+
+pub fn submit_ui(quads: [core.UiQuad]) needs { MetalHost } {
+    MetalHost.metal_submit_ui(quads)
 }
 
 pub fn upload_mesh(mesh: exten.mesh.MeshData) -> core.MeshId needs { MetalHost } {

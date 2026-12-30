@@ -1,0 +1,30 @@
+namespace exten.ui
+
+/// Reusable per-frame list of 2D solid and SDF/MSDF glyph quads.
+pub struct UiDrawList {
+    pub quads: Vec<core.UiQuad>
+}
+
+pub fn UiDrawList.new() -> UiDrawList {
+    UiDrawList { quads: [] }
+}
+
+pub fn UiDrawList.with_capacity(cap: u64) -> UiDrawList {
+    UiDrawList { quads: Vec.with_capacity(cap) }
+}
+
+pub fn UiDrawList.clear(mut dl: UiDrawList) {
+    dl.quads.clear()
+}
+
+pub fn UiDrawList.push_quad(mut dl: UiDrawList, q: core.UiQuad) {
+    dl.quads.push(q)
+}
+
+pub fn UiDrawList.push_rect(mut dl: UiDrawList, rect: UiRect, r: f32, g: f32, b: f32, a: f32) {
+    dl.quads.push(core.UiQuad.solid(rect.x, rect.y, rect.w, rect.h, r, g, b, a))
+}
+
+pub fn UiDrawList.len(dl: UiDrawList) -> u64 {
+    dl.quads.len()
+}

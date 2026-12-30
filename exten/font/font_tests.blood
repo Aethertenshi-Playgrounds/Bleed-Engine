@@ -1,0 +1,31 @@
+namespace exten.font
+
+test "default sdf atlas dimensions uv bounds and signed distance" {
+    let atlas = build_default_sdf_atlas()
+    assert atlas.width == 384
+    assert atlas.height == 192
+    assert atlas.quad_kind == core.UI_QUAD_SDF
+    assert atlas.pixels.len() == 384 * 192 * 4
+    assert atlas.glyphs.len() == 95
+
+    let g_a = atlas.glyph_for(65u8) // 'A'
+    assert g_a.u0 >= 0.0 && g_a.u1 <= 1.0 && g_a.u0 < g_a.u1
+    assert g_a.v0 >= 0.0 && g_a.v1 <= 1.0 && g_a.v0 < g_a.v1
+
+    // Top-left corner of 'A' cell is padding -> outside (< 128).
+    let ax = (g_a.u0 * atlas.width.to_f32()).to_u64()
+    let ay = (g_a.v0 * atlas.height.to_f32()).to_u64()
+    let outside_val = atlas.pixels[(ay * atlas.width.to_u64() + ax) * 4]
+    assert outside_val < 128u8
+}
+
+test "measure_text and push_text_quads skip spaces and emit sdf quads" {
+    let atlas = build_default_sdf_atlas()
+    let w = measure_text(atlas, "A B", 20.0)
+    assert w > 0.0
+    let out: Vec<core.UiQuad> = []
+    push_text_quads(atlas, "A B", 10.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0, mut out)
+    // Space does not emit a quad; 'A' and 'B' do.
+    assert out.len() == 2
+    assert out[0].kind == core.UI_QUAD_SDF
+}

@@ -20,6 +20,7 @@ pub fn InputState.begin_frame(mut s: InputState) {
     for i in 0..KEY_COUNT {
         s.prev_down[i] = s.down[i]
     }
+    s.mouse.prev_left_down = s.mouse.left_down
     s.mouse.dx = 0.0
     s.mouse.dy = 0.0
 }
@@ -36,8 +37,17 @@ pub fn InputState.add_mouse_delta(mut s: InputState, dx: f32, dy: f32) {
     s.mouse.dy += dy
 }
 
+pub fn InputState.set_mouse_pos(mut s: InputState, x: f32, y: f32) {
+    s.mouse.x = x
+    s.mouse.y = y
+}
+
 pub fn InputState.set_mouse_left(mut s: InputState, pressed: bool) {
     s.mouse.left_down = pressed
+}
+
+pub fn InputState.left_just_clicked(s: InputState) -> bool {
+    s.mouse.left_down && !s.mouse.prev_left_down
 }
 
 pub fn InputState.set_mouse_right(mut s: InputState, pressed: bool) {

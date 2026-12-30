@@ -1,0 +1,44 @@
+namespace exten.ui
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_ui(mut dl: UiDrawList, r: UiRect) {
+    dl.clear()
+    dl.push_rect(r, 1.0, 0.0, 0.0, 1.0)
+}
+
+test "layout rect contains inset and vstack" {
+    let r = UiRect.new(10.0, 20.0, 100.0, 50.0)
+    assert r.contains(50.0, 40.0)
+    assert !r.contains(5.0, 40.0)
+    let inner = r.inset(5.0)
+    assert inner.w == 90.0
+    assert inner.h == 40.0
+
+    let st = VStack.new(inner.x, inner.y, inner.w, 4.0)
+    let row0 = st.next_rect(20.0)
+    let row1 = st.next_rect(20.0)
+    assert row0.y == 25.0
+    assert row1.y == 49.0
+}
+
+test "draw_button reports click only when hovered and just_clicked" {
+    let atlas = exten.font.build_default_sdf_atlas()
+    let dl = UiDrawList.with_capacity(64)
+    let btn = UiRect.new(20.0, 20.0, 140.0, 36.0)
+
+    let outside = UiPointer { x: 200.0, y: 200.0, down: true, just_clicked: true }
+    assert !draw_button(mut dl, atlas, btn, "OK", 16.0, outside)
+
+    let inside_hover = UiPointer { x: 50.0, y: 30.0, down: false, just_clicked: false }
+    assert !draw_button(mut dl, atlas, btn, "OK", 16.0, inside_hover)
+
+    let inside_click = UiPointer { x: 50.0, y: 30.0, down: true, just_clicked: true }
+    assert draw_button(mut dl, atlas, btn, "OK", 16.0, inside_click)
+    assert dl.len() > 0
+}
+
+test "draw_list clear and push_rect allocate zero heap memory" {
+    let dl = UiDrawList.with_capacity(8)
+    run_zero_alloc_ui(mut dl, UiRect.new(0.0, 0.0, 10.0, 10.0))
+    assert dl.len() == 1
+}
