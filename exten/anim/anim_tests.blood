@@ -1,0 +1,59 @@
+namespace exten.anim
+
+priv fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_tick(mut tw: Tween, mut sp: Spring, dt: f32) -> bool {
+    let a = tw.tick(dt)
+    let b = sp.tick(dt)
+    a || b
+}
+
+test "easing curves endpoints and midpoint" {
+    assert approx_eq(ease(.Linear, 0.0), 0.0, 1e-5)
+    assert approx_eq(ease(.Linear, 0.5), 0.5, 1e-5)
+    assert approx_eq(ease(.Linear, 1.0), 1.0, 1e-5)
+
+    assert approx_eq(ease(.EaseOutCubic, 0.0), 0.0, 1e-5)
+    assert approx_eq(ease(.EaseOutCubic, 0.5), 0.875, 1e-5)
+    assert approx_eq(ease(.EaseOutCubic, 1.0), 1.0, 1e-5)
+
+    assert approx_eq(ease(.EaseInOutCubic, 0.5), 0.5, 1e-5)
+    assert approx_eq(ease(.EaseOutExpo, 0.0), 0.0, 1e-5)
+    assert approx_eq(ease(.EaseOutExpo, 1.0), 1.0, 1e-5)
+}
+
+test "tween progresses settles and reverses smoothly mid-flight" {
+    let tw = Tween.settled(0.0, 1.0, .Linear)
+    assert !tw.is_active()
+    assert approx_eq(tw.value(), 0.0, 1e-5)
+
+    tw.set_target(1.0)
+    assert tw.is_active()
+    assert tw.tick(0.5)
+    assert approx_eq(tw.value(), 0.5, 1e-5)
+
+    // Mid-flight reversal must start from current value (0.5), not jump to 1.0.
+    tw.set_target(0.0)
+    assert approx_eq(tw.value(), 0.5, 1e-5)
+    assert tw.tick(0.5)
+    assert approx_eq(tw.value(), 0.25, 1e-5)
+    assert tw.tick(0.5)
+    assert approx_eq(tw.value(), 0.0, 1e-5)
+    assert !tw.is_active()
+}
+
+test "spring converges to target with zero heap allocs" {
+    let tw = Tween.settled(0.0, 0.5, .EaseOutCubic)
+    tw.set_target(1.0)
+    let sp = Spring.settled(0.0, 180.0, 26.0)
+    sp.set_target(1.0)
+
+    for _ in 0..120u64 {
+        let _ = run_zero_alloc_tick(mut tw, mut sp, 0.016)
+    }
+    assert !tw.is_active()
+    assert approx_eq(sp.value, 1.0, 0.01)
+}

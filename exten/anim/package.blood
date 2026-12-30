@@ -1,0 +1,5 @@
+Package {
+    name: "exten.anim"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

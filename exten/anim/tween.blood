@@ -1,0 +1,58 @@
+namespace exten.anim
+
+/// Interruptible frame-time-driven scalar tween (zero heap allocations).
+@derive(Copy)
+pub struct Tween {
+    pub from: f32
+    pub to: f32
+    pub elapsed: f32
+    pub duration: f32
+    pub easing: Easing
+    pub active: bool
+}
+
+pub fn Tween.settled(value: f32, duration: f32, easing: Easing) -> Tween {
+    Tween {
+        from: value,
+        to: value,
+        elapsed: 0.0,
+        duration,
+        easing,
+        active: false,
+    }
+}
+
+pub fn Tween.is_active(tw: Tween) -> bool {
+    tw.active
+}
+
+pub fn Tween.value(tw: Tween) -> f32 {
+    if !tw.active || tw.duration <= 0.0 {
+        return tw.to
+    }
+    lerp_f32(tw.from, tw.to, ease(tw.easing, tw.elapsed / tw.duration))
+}
+
+/// Retargets the tween smoothly from its current interpolated value without snapping.
+pub fn Tween.set_target(mut tw: Tween, target: f32) {
+    let cur = tw.value()
+    tw.from = cur
+    tw.to = target
+    tw.elapsed = 0.0
+    tw.active = (cur - target).abs() > 0.0001 && tw.duration > 0.0
+}
+
+/// Advances the tween by `dt` seconds. Returns `true` if the value changed this tick.
+pub fn Tween.tick(mut tw: Tween, dt: f32) -> bool {
+    if !tw.active {
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else { dt }
+    tw.elapsed += step
+    if tw.elapsed >= tw.duration {
+        tw.elapsed = tw.duration
+        tw.from = tw.to
+        tw.active = false
+    }
+    true
+}
