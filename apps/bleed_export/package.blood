@@ -1,0 +1,6 @@
+Package {
+    name: "bleed_export"
+    entry: "bleed_export.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "exten.exporter" }]
+}

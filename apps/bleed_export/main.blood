@@ -1,0 +1,50 @@
+namespace bleed_export
+
+/// Exports a Blood game target into a standalone macOS `.app` bundle.
+/// Usage: `bleed-export [ENTRY] [APP_NAME] [BUNDLE_ID] [OUTPUT_DIR]`
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let base = exten.exporter.MacAppSpec.default_demo()
+        let entry = if args.len() > 0 { args[0].clone() } else { base.entry.clone() }
+        let app_name = if args.len() > 1 { args[1].clone() } else { base.app_name.clone() }
+        let bundle_id = if args.len() > 2 { args[2].clone() } else { base.bundle_id.clone() }
+        let output_dir = if args.len() > 3 { args[3].clone() } else { base.output_dir.clone() }
+
+        let spec = exten.exporter.MacAppSpec {
+            app_name: app_name.clone(),
+            bundle_id: move bundle_id,
+            version: base.version.clone(),
+            executable_name: move app_name,
+            entry: move entry,
+            output_dir: move output_dir,
+        }
+
+        std.sys.Fs.make_dir_all(spec.macos_dir())?
+        std.sys.Fs.make_dir_all(spec.resources_dir())?
+
+        let cmd = std.sys.command("blood")
+        cmd.args.push("build")
+        cmd.args.push(spec.entry.clone())
+        cmd.args.push("-o")
+        cmd.args.push(spec.executable_path())
+
+        let built = try {
+            let _ = std.sys.Process.run(cmd)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+            std.sys.Nonzero { .. } => false
+        }
+        if built {
+            let plist = exten.exporter.generate_info_plist(spec)
+            std.sys.write_text(spec.plist_path(), plist)?
+            let msg = "ok: exported ${spec.app_bundle_dir()}\n"
+            std.sys.Stdio.write_out(msg)?
+            0
+        } else {
+            std.sys.Stdio.eprintln("error: blood build failed for ${spec.entry}")
+            1
+        }
+    }
+}

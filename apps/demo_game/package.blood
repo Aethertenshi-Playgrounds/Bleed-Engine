@@ -1,0 +1,17 @@
+Package {
+    name: "demo_game"
+    entry: "demo_game.main"
+    caps: []
+    deps: [
+        Dep { name: "core" },
+        Dep { name: "math", source: .Blood },
+        Dep { name: "exten.world" },
+        Dep { name: "exten.camera" },
+        Dep { name: "exten.cull" },
+        Dep { name: "exten.lod" },
+        Dep { name: "exten.mesh" },
+        Dep { name: "exten.light" },
+        Dep { name: "exten.input" },
+        Dep { name: "exten.gpu_metal", allow_ffi: true },
+    ]
+}

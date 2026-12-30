@@ -1,0 +1,33 @@
+namespace exten.exporter
+
+test "xml_escape escapes special xml characters" {
+    assert xml_escape("A & B <C> \"D\" 'E'") == "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"
+}
+
+test "bundle paths and info plist generation" {
+    let spec = MacAppSpec.default_demo()
+    assert spec.app_bundle_dir() == "dist/BleedDemo.app"
+    assert spec.macos_dir() == "dist/BleedDemo.app/Contents/MacOS"
+    assert spec.resources_dir() == "dist/BleedDemo.app/Contents/Resources"
+    assert spec.executable_path() == "dist/BleedDemo.app/Contents/MacOS/BleedDemo"
+    assert spec.plist_path() == "dist/BleedDemo.app/Contents/Info.plist"
+
+    let plist = generate_info_plist(spec)
+    assert plist.contains("<key>CFBundleExecutable</key>")
+    assert plist.contains("<string>BleedDemo</string>")
+    assert plist.contains("<string>com.bleedengine.demo</string>")
+    assert plist.contains("<key>NSHighResolutionCapable</key>")
+}
+
+test "generate_info_plist escapes app name" {
+    let spec = MacAppSpec {
+        app_name: "A & B",
+        bundle_id: "com.example.ab",
+        version: "1.0.0",
+        executable_name: "AB",
+        entry: "ab.main",
+        output_dir: "out",
+    }
+    let plist = generate_info_plist(spec)
+    assert plist.contains("<string>A &amp; B</string>")
+}

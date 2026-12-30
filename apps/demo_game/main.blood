@@ -1,0 +1,182 @@
+namespace demo_game
+
+priv fn clamp_dt(dt: f32) -> f32 {
+    if dt < 0.001 { 0.001 } else if dt > 0.05 { 0.05 } else { dt }
+}
+
+priv fn pseudo_hash(x: u64, z: u64) -> f32 {
+    let n = (x * 73856093u64) ^ (z * 19349663u64)
+    let m = (n * 2654435761u64) % 1000u64
+    m.to_f32() / 1000.0
+}
+
+/// Stripped standalone low-poly 3D game target (no `exten.debug`, `exten.ui`, or `exten.font`).
+pub fn main() -> u8 {
+    provide { exten.gpu_metal.MetalHost, exten.gpu_metal.MetalWindow, exten.gpu_metal.MetalRenderer } {
+        if !exten.gpu_metal.init(1280, 720, c"Bleed Demo") {
+            return 1
+        }
+        defer exten.gpu_metal.shutdown()
+
+        exten.gpu_metal.set_light(exten.light.SceneLight.daylight())
+
+        let ground_data = exten.mesh.plane(240.0, 240.0, math.Vec4.new(0.42, 0.66, 0.36, 1.0))
+        let lod0_data = exten.mesh.octahedron(1.2, math.Vec4.ONE)
+        let lod1_data = exten.mesh.pyramid(2.0, 2.6, math.Vec4.ONE)
+        let lod2_data = exten.mesh.cube(1.8, math.Vec4.ONE)
+
+        let ground_mesh = exten.gpu_metal.upload_mesh(ground_data)
+        let lod0_mesh = exten.gpu_metal.upload_mesh(lod0_data)
+        let lod1_mesh = exten.gpu_metal.upload_mesh(lod1_data)
+        let lod2_mesh = exten.gpu_metal.upload_mesh(lod2_data)
+
+        let prop_lod = exten.lod.LodGroup.three(
+            exten.lod.LodLevel.new(lod0_mesh, 28.0),
+            exten.lod.LodLevel.new(lod1_mesh, 65.0),
+            exten.lod.LodLevel.new(lod2_mesh, 130.0),
+        )
+
+        let world = exten.world.World.with_capacity(256)
+        let prev_lods: Vec<Option<u8>> = Vec.with_capacity(256)
+
+        let _ = world.spawn(exten.world.WorldEntry {
+            transform: exten.world.Transform.IDENTITY,
+            local_bounds: ground_data.bounds,
+            mesh: .Some(ground_mesh),
+            lod_group: .None,
+            color: math.Vec4.ONE,
+            visible: true,
+        })
+        prev_lods.push(.None)
+
+        for gx in 0..15u64 {
+            for gz in 0..15u64 {
+                let h = pseudo_hash(gx, gz)
+                let px = (gx.to_f32() - 7.0) * 10.0 + (h - 0.5) * 2.5
+                let pz = (gz.to_f32() - 7.0) * 10.0 + (pseudo_hash(gz, gx) - 0.5) * 2.5
+                let sy = 0.8 + h * 1.4
+                let r = 0.25 + h * 0.55
+                let g = 0.45 + (1.0 - h) * 0.35
+                let b = 0.35 + (pseudo_hash(gx + 3, gz + 7) * 0.5)
+
+                let _ = world.spawn(exten.world.WorldEntry {
+                    transform: exten.world.Transform {
+                        position: math.Vec3.new(px, sy * 0.9, pz),
+                        rotation: math.Quat.from_rotation_y(h * 6.283185),
+                        scale: math.Vec3.new(0.8 + h * 0.4, sy, 0.8 + h * 0.4),
+                    },
+                    local_bounds: lod0_data.bounds,
+                    mesh: .Some(lod0_mesh),
+                    lod_group: .Some(core.LodGroupId.new(0)),
+                    color: math.Vec4.new(r, g, b, 1.0),
+                    visible: true,
+                })
+                prev_lods.push(.None)
+            }
+        }
+
+        let cam = exten.camera.Camera {
+            position: math.Vec3.new(0.0, 12.0, 42.0),
+            yaw: -1.5707964,
+            pitch: -0.22,
+            fov_y_rad: 1.0471976,
+            aspect: 16.0 / 9.0,
+            near: 0.2,
+            far: 250.0,
+        }
+
+        let input = exten.input.InputState.new()
+        let raw_keys: Vec<u8> = Vec.filled(exten.input.KEY_COUNT, 0u8)
+        let render_list = core.RenderList.with_capacity(256)
+        let last_ns = std.perf.now_ns()
+
+        while !core.Window.should_close() {
+            let now_ns = std.perf.now_ns()
+            let dt = clamp_dt((now_ns - last_ns).to_f32() / 1_000_000_000.0)
+            last_ns = now_ns
+
+            input.begin_frame()
+            let dx: f32 = 0.0
+            let dy: f32 = 0.0
+            let buttons: u8 = 0
+            exten.gpu_metal.poll_raw(mut raw_keys.items.slice_mut(0, exten.input.KEY_COUNT), mut dx, mut dy, mut buttons)
+            for i in 0..exten.input.KEY_COUNT {
+                input.set_key(i.to_u8(), raw_keys[i] != 0)
+            }
+            input.set_mouse_left((buttons & 1) != 0)
+            input.set_mouse_right((buttons & 2) != 0)
+            input.add_mouse_delta(dx, dy)
+
+            if input.just_pressed(exten.input.KEY_ESC) {
+                break
+            }
+
+            if input.mouse.left_down || input.mouse.right_down {
+                exten.camera.apply_look(mut cam, input.mouse.dx, input.mouse.dy, 0.005)
+            }
+
+            let speed: f32 = if input.is_down(exten.input.KEY_SHIFT) { 38.0 } else { 18.0 }
+            let fwd = input.axis(exten.input.KEY_W, exten.input.KEY_S)
+            let right = input.axis(exten.input.KEY_D, exten.input.KEY_A)
+            let up = input.axis(exten.input.KEY_E, exten.input.KEY_Q)
+            exten.camera.apply_move(mut cam, fwd, right, up, speed, dt)
+
+            let w = core.Window.width()
+            let h = core.Window.height()
+            if w > 0 && h > 0 {
+                cam.aspect = w.to_f32() / h.to_f32()
+            }
+
+            let cam_data = cam.to_camera_data()
+            let frustum = exten.cull.Frustum.from_view_proj(cam_data.view_proj)
+
+            render_list.clear()
+            let entries = world.values_view()
+            for i in 0..entries.len() {
+                let entry = entries[i]
+                if !entry.visible {
+                    continue
+                }
+                let model = entry.transform.to_mat4()
+                if entry.lod_group.is_none() {
+                    if entry.mesh is .Some(mesh_id) {
+                        render_list.push(core.DrawCall {
+                            mesh: mesh_id,
+                            model,
+                            color: entry.color,
+                            lod_level: 0,
+                        })
+                    }
+                    continue
+                }
+
+                let wb = entry.local_bounds.transform_by(model)
+                if !frustum.intersects_aabb(wb) {
+                    continue
+                }
+
+                let dist = entry.transform.position.distance(cam.position)
+                let chosen = exten.lod.select_lod(prop_lod, dist, prev_lods[i], 2.0)
+                prev_lods[i] = chosen
+
+                if chosen is .Some(lvl) {
+                    if prop_lod.level_at(lvl) is .Some(lod_item) {
+                        render_list.push(core.DrawCall {
+                            mesh: lod_item.mesh,
+                            model,
+                            color: entry.color,
+                            lod_level: lvl,
+                        })
+                    }
+                }
+            }
+
+            core.Renderer.begin_frame(cam_data)
+            for draw in render_list.draws {
+                core.Renderer.submit(draw)
+            }
+            core.Renderer.end_frame()
+        }
+        0
+    }
+}

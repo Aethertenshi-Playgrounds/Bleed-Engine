@@ -1,0 +1,5 @@
+Package {
+    name: "exten.exporter"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

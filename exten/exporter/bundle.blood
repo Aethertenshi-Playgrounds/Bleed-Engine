@@ -1,0 +1,101 @@
+namespace exten.exporter
+
+/// Metadata describing an exported standalone macOS `.app` bundle.
+pub struct MacAppSpec {
+    pub app_name: str
+    pub bundle_id: str
+    pub version: str
+    pub executable_name: str
+    pub entry: str
+    pub output_dir: str
+}
+
+/// Default export spec targeting the stripped `demo_game.main` binary.
+pub fn MacAppSpec.default_demo() -> MacAppSpec {
+    MacAppSpec {
+        app_name: "BleedDemo",
+        bundle_id: "com.bleedengine.demo",
+        version: "0.1.0",
+        executable_name: "BleedDemo",
+        entry: "demo_game.main",
+        output_dir: "dist",
+    }
+}
+
+pub fn MacAppSpec.app_bundle_dir(spec: MacAppSpec) -> str {
+    "${spec.output_dir}/${spec.app_name}.app"
+}
+
+pub fn MacAppSpec.macos_dir(spec: MacAppSpec) -> str {
+    "${spec.app_bundle_dir()}/Contents/MacOS"
+}
+
+pub fn MacAppSpec.resources_dir(spec: MacAppSpec) -> str {
+    "${spec.app_bundle_dir()}/Contents/Resources"
+}
+
+pub fn MacAppSpec.executable_path(spec: MacAppSpec) -> str {
+    "${spec.macos_dir()}/${spec.executable_name}"
+}
+
+pub fn MacAppSpec.plist_path(spec: MacAppSpec) -> str {
+    "${spec.app_bundle_dir()}/Contents/Info.plist"
+}
+
+/// Escapes special XML characters for safe embedding in Apple `Info.plist` files.
+pub fn xml_escape(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 38u8 {
+            out.push("&amp;")
+        } else if ch == 60u8 {
+            out.push("&lt;")
+        } else if ch == 62u8 {
+            out.push("&gt;")
+        } else if ch == 34u8 {
+            out.push("&quot;")
+        } else if ch == 39u8 {
+            out.push("&apos;")
+        } else {
+            out.push(s[i..(i + 1)])
+        }
+    }
+    move out
+}
+
+/// Generates a valid Apple XML `Info.plist` for the given `MacAppSpec`.
+pub fn generate_info_plist(spec: MacAppSpec) -> str {
+    let name = xml_escape(spec.app_name)
+    let exe = xml_escape(spec.executable_name)
+    let bid = xml_escape(spec.bundle_id)
+    let ver = xml_escape(spec.version)
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>$exe</string>
+    <key>CFBundleIdentifier</key>
+    <string>$bid</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$name</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$ver</string>
+    <key>CFBundleVersion</key>
+    <string>$ver</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+"""
+}
