@@ -23,6 +23,7 @@ pub extern service MetalHost {
     fn metal_upload_ui_layer(slot: u32, quads: [core.UiQuad]) = "bleed_metal_upload_ui_layer"
     fn metal_draw_ui_layer(slot: u32) = "bleed_metal_draw_ui_layer"
     fn metal_capture_backdrop() = "bleed_metal_capture_backdrop"
+    fn metal_bake_2d_backdrop(slot: u32, r: f32, g: f32, b: f32) = "bleed_metal_bake_2d_backdrop"
     fn metal_latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) = "bleed_metal_latency_ms"
     fn metal_submit_ui(quads: [core.UiQuad]) = "bleed_metal_submit_ui"
     fn metal_end_frame() = "bleed_metal_end_frame"
@@ -116,6 +117,11 @@ pub fn draw_ui_layer(slot: u32) needs { MetalHost } {
 /// Captures and blurs the current framebuffer via Dual Kawase passes for frosted glass panels.
 pub fn capture_backdrop() needs { MetalHost } {
     MetalHost.metal_capture_backdrop()
+}
+
+/// Pre-bakes a 2D UI layer into the cached Kawase blur texture (only call when backdrop changes).
+pub fn bake_2d_backdrop(slot: u32, r: f32, g: f32, b: f32) needs { MetalHost } {
+    MetalHost.metal_bake_2d_backdrop(slot, r, g, b)
 }
 
 pub fn latency_ms(mut cpu_ms: f32, mut gpu_ms: f32) needs { MetalHost } {

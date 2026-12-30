@@ -278,6 +278,7 @@ pub fn main() -> u8 {
             }
 
             // 4. Rebuild & upload ONLY dirty layers.
+            let backdrop_dirty = layer_backdrop.needs_upload() || resized || first_frame
             if layer_backdrop.needs_upload() {
                 build_backdrop_layer(mut layer_backdrop, theme_t)
                 exten.gpu_metal.upload_ui_layer(layer_backdrop.id, layer_backdrop.draw_list.quads.view_of())
@@ -305,13 +306,15 @@ pub fn main() -> u8 {
                 exten.gpu_metal.upload_ui_layer(layer_telemetry.id, layer_telemetry.draw_list.quads.view_of())
             }
 
-            // 5. Render retained GPU layers with zero depth buffer overhead.
+            // 5. Bake blur only when backdrop changed; normal clicks run 1 compressed swapchain pass.
             let clear_r = exten.anim.lerp_f32(0.06, 0.88, theme_t)
             let clear_g = exten.anim.lerp_f32(0.07, 0.90, theme_t)
             let clear_b = exten.anim.lerp_f32(0.10, 0.93, theme_t)
+            if backdrop_dirty {
+                exten.gpu_metal.bake_2d_backdrop(3, clear_r, clear_g, clear_b)
+            }
             exten.gpu_metal.begin_2d_frame(clear_r, clear_g, clear_b)
             exten.gpu_metal.draw_ui_layer(3)
-            exten.gpu_metal.capture_backdrop()
             exten.gpu_metal.draw_ui_layer(0)
             exten.gpu_metal.draw_ui_layer(1)
             exten.gpu_metal.draw_ui_layer(2)

@@ -294,6 +294,12 @@ static const char *kBleedShaderSource =
     "    sum += src.sample(samp, in.uv + float2(0.0, -hp.y * 2.0));\n"
     "    sum += src.sample(samp, in.uv + float2(-hp.x, -hp.y)) * 2.0;\n"
     "    return sum / 12.0;\n"
+    "}\n"
+    "\n"
+    "fragment float4 bleed_blit_fs(KawaseOut in [[stage_in]],\n"
+    "                              texture2d<float> src [[texture(0)]],\n"
+    "                              sampler samp [[sampler(0)]]) {\n"
+    "    return src.sample(samp, in.uv);\n"
     "}\n";
 
 static uint8_t g_keys[16] = {0};
@@ -338,7 +344,7 @@ static int map_macos_keycode(unsigned short code) {
         _metalLayer = [CAMetalLayer layer];
         _metalLayer.device = device;
         _metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-        _metalLayer.framebufferOnly = NO;
+        _metalLayer.framebufferOnly = YES;
         self.layer = _metalLayer;
     }
     return self;
@@ -419,10 +425,14 @@ static id<MTLRenderPipelineState> g_ui_pipeline = nil;
 static id<MTLRenderPipelineState> g_ui_2d_pipeline = nil;
 static id<MTLRenderPipelineState> g_kawase_down_pipeline = nil;
 static id<MTLRenderPipelineState> g_kawase_up_pipeline = nil;
+static id<MTLRenderPipelineState> g_blit_pipeline = nil;
 static id<MTLDepthStencilState> g_ui_depth_state = nil;
 static id<MTLSamplerState> g_ui_sampler = nil;
 static id<MTLTexture> g_ui_atlas = nil;
 static id<MTLTexture> g_backdrop_fallback = nil;
+static id<MTLTexture> g_scene_tex = nil;
+static NSUInteger g_scene_w = 0;
+static NSUInteger g_scene_h = 0;
 static id<MTLTexture> g_blur_half = nil;
 static id<MTLTexture> g_blur_quarter = nil;
 static NSUInteger g_blur_w = 0;
@@ -430,6 +440,8 @@ static NSUInteger g_blur_h = 0;
 static id<MTLBuffer> g_ui_layer_bufs[BLEED_MAX_UI_LAYERS];
 static NSUInteger g_ui_layer_counts[BLEED_MAX_UI_LAYERS];
 static bool g_in_2d_frame = false;
+static bool g_3d_uses_scene_tex = false;
+static bool g_3d_blitted = false;
 static id<MTLTexture> g_depth_tex = nil;
 static NSUInteger g_depth_w = 0;
 static NSUInteger g_depth_h = 0;
@@ -586,6 +598,13 @@ bool bleed_window_init(uint32_t width, uint32_t height, const char *title) {
             NSLog(@"Bleed Metal Kawase up pipeline error: %@", err);
             return false;
         }
+        id<MTLFunction> blit_fs = [lib newFunctionWithName:@"bleed_blit_fs"];
+        kpd.fragmentFunction = blit_fs;
+        g_blit_pipeline = [g_device newRenderPipelineStateWithDescriptor:kpd error:&err];
+        if (!g_blit_pipeline) {
+            NSLog(@"Bleed Metal blit pipeline error: %@", err);
+            return false;
+        }
 
         // Default light
         memset(&g_light, 0, sizeof(g_light));
@@ -730,12 +749,16 @@ void bleed_window_shutdown(void) {
         }
         g_ui_atlas = nil;
         g_backdrop_fallback = nil;
+        g_scene_tex = nil;
+        g_scene_w = 0;
+        g_scene_h = 0;
         g_blur_half = nil;
         g_blur_quarter = nil;
         g_blur_w = 0;
         g_blur_h = 0;
         g_kawase_down_pipeline = nil;
         g_kawase_up_pipeline = nil;
+        g_blit_pipeline = nil;
         g_ui_sampler = nil;
         g_ui_2d_pipeline = nil;
         g_ui_pipeline = nil;
@@ -781,19 +804,34 @@ void bleed_metal_set_light(const BleedLight *light) {
     g_light = *light;
 }
 
+static void ensure_scene_texture(NSUInteger w, NSUInteger h) {
+    if (w == 0 || h == 0) return;
+    if (g_scene_tex && g_scene_w == w && g_scene_h == h) return;
+    MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:w
+                                                                                 height:h
+                                                                              mipmapped:NO];
+    sd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    sd.storageMode = MTLStorageModePrivate;
+    g_scene_tex = [g_device newTextureWithDescriptor:sd];
+    g_scene_w = w;
+    g_scene_h = h;
+}
+
 void bleed_metal_begin_frame(const float *view_proj_16, float cam_x, float cam_y, float cam_z) {
     if (!g_view || !g_queue || !g_pipeline || !view_proj_16) return;
     @autoreleasepool {
         CGSize ds = g_view.metalLayer.drawableSize;
         if (ds.width < 1 || ds.height < 1) return;
         ensure_depth_texture((NSUInteger)ds.width, (NSUInteger)ds.height);
+        ensure_scene_texture((NSUInteger)ds.width, (NSUInteger)ds.height);
 
         g_curr_drawable = [g_view.metalLayer nextDrawable];
         if (!g_curr_drawable) return;
 
         g_curr_cmd = [g_queue commandBuffer];
         MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-        rpd.colorAttachments[0].texture = g_curr_drawable.texture;
+        rpd.colorAttachments[0].texture = g_scene_tex;
         rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
         rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
         rpd.colorAttachments[0].clearColor = MTLClearColorMake(
@@ -805,6 +843,8 @@ void bleed_metal_begin_frame(const float *view_proj_16, float cam_x, float cam_y
 
         g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
         g_in_2d_frame = false;
+        g_3d_uses_scene_tex = true;
+        g_3d_blitted = false;
         [g_curr_enc setRenderPipelineState:g_pipeline];
         [g_curr_enc setDepthStencilState:g_depth_state];
         [g_curr_enc setCullMode:MTLCullModeBack];
@@ -837,6 +877,18 @@ void bleed_metal_end_frame(void) {
     if (!g_curr_enc || !g_curr_cmd || !g_curr_drawable) return;
     @autoreleasepool {
         [g_curr_enc endEncoding];
+        if (g_3d_uses_scene_tex && !g_3d_blitted && g_scene_tex && g_blit_pipeline) {
+            MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+            rpd.colorAttachments[0].texture = g_curr_drawable.texture;
+            rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            id<MTLRenderCommandEncoder> blit = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+            [blit setRenderPipelineState:g_blit_pipeline];
+            [blit setFragmentTexture:g_scene_tex atIndex:0];
+            [blit setFragmentSamplerState:g_ui_sampler atIndex:0];
+            [blit drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [blit endEncoding];
+        }
         if (g_input_pending) {
             double input_ts = g_last_input_ts;
             g_input_pending = false;
@@ -852,6 +904,8 @@ void bleed_metal_end_frame(void) {
         g_curr_cmd = nil;
         g_curr_drawable = nil;
         g_in_2d_frame = false;
+        g_3d_uses_scene_tex = false;
+        g_3d_blitted = false;
     }
 }
 
@@ -947,27 +1001,124 @@ static void run_kawase_pass(id<MTLTexture> src, id<MTLTexture> dst, id<MTLRender
     [enc endEncoding];
 }
 
+void bleed_metal_bake_2d_backdrop(uint32_t slot, float r, float g, float b) {
+    if (!g_view || !g_queue || !g_ui_2d_pipeline || !g_kawase_down_pipeline || !g_kawase_up_pipeline) return;
+    if (slot >= BLEED_MAX_UI_LAYERS) return;
+    id<MTLBuffer> buf = g_ui_layer_bufs[slot];
+    NSUInteger count = g_ui_layer_counts[slot];
+    if (!buf || count == 0) return;
+
+    @autoreleasepool {
+        CGSize ds = g_view.metalLayer.drawableSize;
+        if (ds.width < 1 || ds.height < 1) return;
+        ensure_blur_textures((NSUInteger)ds.width, (NSUInteger)ds.height);
+        if (!g_blur_half || !g_blur_quarter) return;
+
+        id<MTLCommandBuffer> cmd = [g_queue commandBuffer];
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = g_blur_half;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        rpd.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, 1.0);
+        id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
+        BleedUiUniforms uni;
+        uni.viewport_w = (float)ds.width;
+        uni.viewport_h = (float)ds.height;
+        uni.pad0 = 0.0f;
+        uni.pad1 = 0.0f;
+        [enc setRenderPipelineState:g_ui_2d_pipeline];
+        [enc setCullMode:MTLCullModeNone];
+        [enc setVertexBuffer:buf offset:0 atIndex:0];
+        [enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+        [enc setFragmentTexture:g_ui_atlas atIndex:0];
+        [enc setFragmentTexture:g_backdrop_fallback atIndex:1];
+        [enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count];
+        [enc endEncoding];
+
+        // 2-pass Kawase blur directly on half/quarter private targets (cached until backdrop changes).
+        MTLRenderPassDescriptor *dp = [MTLRenderPassDescriptor renderPassDescriptor];
+        dp.colorAttachments[0].texture = g_blur_quarter;
+        dp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        dp.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> denc = [cmd renderCommandEncoderWithDescriptor:dp];
+        BleedKawaseParams kp1;
+        kp1.texel_x = 1.0f / (float)g_blur_half.width;
+        kp1.texel_y = 1.0f / (float)g_blur_half.height;
+        kp1.offset = 2.0f;
+        kp1.pad = 0.0f;
+        [denc setRenderPipelineState:g_kawase_down_pipeline];
+        [denc setFragmentTexture:g_blur_half atIndex:0];
+        [denc setFragmentSamplerState:g_ui_sampler atIndex:0];
+        [denc setFragmentBytes:&kp1 length:sizeof(kp1) atIndex:0];
+        [denc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [denc endEncoding];
+
+        MTLRenderPassDescriptor *up = [MTLRenderPassDescriptor renderPassDescriptor];
+        up.colorAttachments[0].texture = g_blur_half;
+        up.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        up.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> uenc = [cmd renderCommandEncoderWithDescriptor:up];
+        BleedKawaseParams kp2;
+        kp2.texel_x = 1.0f / (float)g_blur_quarter.width;
+        kp2.texel_y = 1.0f / (float)g_blur_quarter.height;
+        kp2.offset = 2.5f;
+        kp2.pad = 0.0f;
+        [uenc setRenderPipelineState:g_kawase_up_pipeline];
+        [uenc setFragmentTexture:g_blur_quarter atIndex:0];
+        [uenc setFragmentSamplerState:g_ui_sampler atIndex:0];
+        [uenc setFragmentBytes:&kp2 length:sizeof(kp2) atIndex:0];
+        [uenc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [uenc endEncoding];
+
+        [cmd commit];
+    }
+}
+
 void bleed_metal_capture_backdrop(void) {
     if (!g_curr_enc || !g_curr_cmd || !g_curr_drawable || !g_kawase_down_pipeline || !g_kawase_up_pipeline) return;
     @autoreleasepool {
         id<MTLTexture> fb = g_curr_drawable.texture;
-        ensure_blur_textures(fb.width, fb.height);
+        id<MTLTexture> src = (!g_in_2d_frame && g_scene_tex) ? g_scene_tex : fb;
+        ensure_blur_textures(src.width, src.height);
         if (!g_blur_half || !g_blur_quarter) return;
 
         [g_curr_enc endEncoding];
-        run_kawase_pass(fb, g_blur_half, g_kawase_down_pipeline, 1.5f);
+        run_kawase_pass(src, g_blur_half, g_kawase_down_pipeline, 1.5f);
         run_kawase_pass(g_blur_half, g_blur_quarter, g_kawase_down_pipeline, 2.0f);
         run_kawase_pass(g_blur_quarter, g_blur_half, g_kawase_up_pipeline, 2.0f);
+
+        if (!g_in_2d_frame && g_scene_tex && g_blit_pipeline) {
+            // Blit offscreen private scene onto compressed swapchain (zero reload!)
+            MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+            rpd.colorAttachments[0].texture = fb;
+            rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
+            [g_curr_enc setRenderPipelineState:g_blit_pipeline];
+            [g_curr_enc setFragmentTexture:g_scene_tex atIndex:0];
+            [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+            [g_curr_enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            g_3d_blitted = true;
+
+            BleedUiUniforms uni;
+            uni.viewport_w = (float)fb.width;
+            uni.viewport_h = (float)fb.height;
+            uni.pad0 = 0.0f;
+            uni.pad1 = 0.0f;
+            [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
+            [g_curr_enc setCullMode:MTLCullModeNone];
+            [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
+            [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
+            [g_curr_enc setFragmentTexture:g_blur_half atIndex:1];
+            [g_curr_enc setFragmentSamplerState:g_ui_sampler atIndex:0];
+            return;
+        }
 
         MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         rpd.colorAttachments[0].texture = fb;
         rpd.colorAttachments[0].loadAction = MTLLoadActionLoad;
         rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-        if (!g_in_2d_frame && g_depth_tex) {
-            rpd.depthAttachment.texture = g_depth_tex;
-            rpd.depthAttachment.loadAction = MTLLoadActionLoad;
-            rpd.depthAttachment.storeAction = MTLStoreActionDontCare;
-        }
         g_curr_enc = [g_curr_cmd renderCommandEncoderWithDescriptor:rpd];
 
         BleedUiUniforms uni;
@@ -975,10 +1126,7 @@ void bleed_metal_capture_backdrop(void) {
         uni.viewport_h = (float)fb.height;
         uni.pad0 = 0.0f;
         uni.pad1 = 0.0f;
-        [g_curr_enc setRenderPipelineState:(g_in_2d_frame ? g_ui_2d_pipeline : g_ui_pipeline)];
-        if (!g_in_2d_frame) {
-            [g_curr_enc setDepthStencilState:g_ui_depth_state];
-        }
+        [g_curr_enc setRenderPipelineState:g_ui_2d_pipeline];
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
@@ -1017,8 +1165,10 @@ void bleed_metal_draw_ui_layer(uint32_t slot) {
         uni.viewport_h = (float)ds.height;
         uni.pad0 = 0.0f;
         uni.pad1 = 0.0f;
-        [g_curr_enc setRenderPipelineState:g_ui_pipeline];
-        [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        [g_curr_enc setRenderPipelineState:((g_in_2d_frame || g_3d_blitted) ? g_ui_2d_pipeline : g_ui_pipeline)];
+        if (!g_in_2d_frame && !g_3d_blitted) {
+            [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        }
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
         [g_curr_enc setFragmentTexture:g_ui_atlas atIndex:0];
@@ -1066,8 +1216,10 @@ void bleed_metal_submit_ui(const BleedUiQuad *quads, size_t count) {
         uni.pad0 = 0.0f;
         uni.pad1 = 0.0f;
 
-        [g_curr_enc setRenderPipelineState:g_ui_pipeline];
-        [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        [g_curr_enc setRenderPipelineState:((g_in_2d_frame || g_3d_blitted) ? g_ui_2d_pipeline : g_ui_pipeline)];
+        if (!g_in_2d_frame && !g_3d_blitted) {
+            [g_curr_enc setDepthStencilState:g_ui_depth_state];
+        }
         [g_curr_enc setCullMode:MTLCullModeNone];
         [g_curr_enc setVertexBuffer:qbuf offset:0 atIndex:0];
         [g_curr_enc setVertexBytes:&uni length:sizeof(uni) atIndex:1];
