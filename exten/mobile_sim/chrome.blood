@@ -11,9 +11,9 @@ pub fn draw_phone_bezel(mut dl: exten.ui.UiDrawList, vp: SimViewport, profile: D
         vp.screen.h + bezel_pad * 2.0,
     )
     exten.ui.draw_shadow(mut dl, bezel, 0.0, 12.0, r + bezel_pad * 0.5, 28.0, 0.0, 0.0, 0.0, 0.55)
-    exten.ui.draw_rounded_panel(mut dl, bezel, r + bezel_pad * 0.5, 0.05, 0.06, 0.08, 1.0)
-    exten.ui.draw_stroke(mut dl, bezel, r + bezel_pad * 0.5, 2.0, 0.24, 0.27, 0.34, 0.90)
-    exten.ui.draw_rounded_panel(mut dl, vp.screen, r, 0.08, 0.09, 0.12, 1.0)
+    exten.ui.draw_rounded_panel(mut dl, bezel, r + bezel_pad * 0.5, 0.035, 0.035, 0.043, 1.0)
+    exten.ui.draw_stroke(mut dl, bezel, r + bezel_pad * 0.5, 1.0, 0.153, 0.153, 0.165, 1.0)
+    exten.ui.draw_rounded_panel(mut dl, vp.screen, r, 0.067, 0.067, 0.075, 1.0)
 }
 
 /// Renders simulated camera punch-hole, Android gesture pill, and optional safe-area guides.
