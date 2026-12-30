@@ -1,0 +1,145 @@
+namespace exten.ui
+
+/// Continuous or stepped horizontal range slider.
+@derive(Copy)
+pub struct Slider {
+    pub value: f32
+    pub min_val: f32
+    pub max_val: f32
+    pub step: f32
+    pub dragging: bool
+    pub state: WidgetState
+}
+
+priv fn slider_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn snap_step(val: f32, min_val: f32, step: f32) -> f32 {
+    if step <= 0.0 {
+        return val
+    }
+    let k = ((val - min_val) / step + 0.5).floor()
+    min_val + k * step
+}
+
+pub fn Slider.new(min_val: f32, max_val: f32, value: f32) -> Slider {
+    let hi = if max_val > min_val { max_val } else { min_val + 1.0 }
+    Slider {
+        value: slider_clamp(value, min_val, hi),
+        min_val,
+        max_val: hi,
+        step: 0.0,
+        dragging: false,
+        state: .Normal,
+    }
+}
+
+pub fn Slider.stepped(min_val: f32, max_val: f32, value: f32, step: f32) -> Slider {
+    let hi = if max_val > min_val { max_val } else { min_val + 1.0 }
+    let s = if step > 0.0 { step } else { 0.0 }
+    let snapped = slider_clamp(snap_step(value, min_val, s), min_val, hi)
+    Slider {
+        value: snapped,
+        min_val,
+        max_val: hi,
+        step: s,
+        dragging: false,
+        state: .Normal,
+    }
+}
+
+pub fn Slider.normalized(s: Slider) -> f32 {
+    let span = s.max_val - s.min_val
+    if span <= 0.0 {
+        return 0.0
+    }
+    slider_clamp((s.value - s.min_val) / span, 0.0, 1.0)
+}
+
+pub fn Slider.set_value(mut s: Slider, v: f32) {
+    let clamped = slider_clamp(v, s.min_val, s.max_val)
+    let snapped = snap_step(clamped, s.min_val, s.step)
+    s.value = slider_clamp(snapped, s.min_val, s.max_val)
+}
+
+pub fn Slider.set_from_x(mut s: Slider, x: f32, track_rect: UiRect) {
+    if s.state is .Disabled || track_rect.w <= 0.0 {
+        return
+    }
+    let t = slider_clamp((x - track_rect.x) / track_rect.w, 0.0, 1.0)
+    s.set_value(s.min_val + (s.max_val - s.min_val) * t)
+}
+
+pub fn Slider.begin_drag(mut s: Slider, x: f32, track_rect: UiRect) {
+    if s.state is .Disabled {
+        return
+    }
+    s.dragging = true
+    s.set_from_x(x, track_rect)
+}
+
+pub fn Slider.end_drag(mut s: Slider) {
+    s.dragging = false
+}
+
+pub fn slider_touch_rect(bounds: UiRect, metrics: UiMetrics) -> UiRect {
+    metrics.ensure_touch_rect(bounds)
+}
+
+pub fn hit_test_slider(bounds: UiRect, x: f32, y: f32, metrics: UiMetrics) -> bool {
+    metrics.ensure_touch_rect(bounds).contains(x, y)
+}
+
+/// Draws a flat `4dp` slider track with active accent fill and `20dp`/`24dp` thumb (no strokes).
+pub fn draw_slider(mut dl: UiDrawList, bounds: UiRect, s: Slider, theme: UiTheme) {
+    let m = theme.metrics
+    let track_h = m.dp(4.0)
+    let track_r = track_h * 0.5
+    let ty = bounds.y + (bounds.h - track_h) * 0.5
+    let track_rect = UiRect.new(bounds.x, ty, bounds.w, track_h)
+
+    draw_rounded_panel(mut dl, track_rect, track_r, theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+
+    let t = s.normalized()
+    let fill_w = bounds.w * t
+    if fill_w > 0.5 {
+        let fill_col = if s.state is .Disabled { theme.text_disabled } else { theme.accent }
+        draw_rounded_panel(
+            mut dl,
+            UiRect.new(bounds.x, ty, fill_w, track_h),
+            track_r,
+            fill_col.r, fill_col.g, fill_col.b, 1.0,
+        )
+    }
+
+    let thumb_d = if s.dragging { m.dp(24.0) } else { m.dp(20.0) }
+    let thumb_x = bounds.x + fill_w - thumb_d * 0.5
+    let thumb_y = bounds.y + (bounds.h - thumb_d) * 0.5
+    let thumb_col = if s.state is .Disabled { theme.text_disabled } else { theme.text_primary }
+    draw_rounded_panel(
+        mut dl,
+        UiRect.new(thumb_x, thumb_y, thumb_d, thumb_d),
+        thumb_d * 0.5,
+        thumb_col.r, thumb_col.g, thumb_col.b, 1.0,
+    )
+}
+
+pub fn push_slider_a11y(
+    mut tree: A11yTree,
+    id: u64,
+    label: str,
+    bounds: UiRect,
+    s: Slider,
+    metrics: UiMetrics,
+) {
+    tree.push(A11yNode {
+        id,
+        role: .Slider,
+        label: label.clone(),
+        bounds: metrics.ensure_touch_rect(bounds),
+        enabled: !(s.state is .Disabled),
+        focused: s.state is .Focused || s.dragging,
+        checked: false,
+    })
+}

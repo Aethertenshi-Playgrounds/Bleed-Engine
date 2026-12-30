@@ -1,0 +1,107 @@
+namespace exten.ui
+
+/// Draws a flat rounded horizontal progress bar (`bounds.h * 0.5` pill radius, no stroke).
+pub fn draw_progress_bar(mut dl: UiDrawList, bounds: UiRect, progress: f32, theme: UiTheme) {
+    let clamped = if progress < 0.0 {
+        0.0
+    } else if progress > 1.0 {
+        1.0
+    } else {
+        progress
+    }
+    let rad = bounds.h * 0.5
+    draw_rounded_panel(mut dl, bounds, rad, theme.surface_alt.r, theme.surface_alt.g, theme.surface_alt.b, 1.0)
+    let fill_w = bounds.w * clamped
+    if fill_w > 0.5 {
+        draw_rounded_panel(
+            mut dl,
+            UiRect.new(bounds.x, bounds.y, fill_w, bounds.h),
+            rad,
+            theme.accent.r, theme.accent.g, theme.accent.b, 1.0,
+        )
+    }
+}
+
+/// Lightweight 8-dot rotating indeterminate activity indicator state.
+@derive(Copy)
+pub struct Spinner {
+    pub phase: f32
+    pub speed: f32
+    pub running: bool
+}
+
+pub fn Spinner.new() -> Spinner {
+    Spinner { phase: 0.0, speed: 1.35, running: true }
+}
+
+pub fn Spinner.is_active(sp: Spinner) -> bool {
+    sp.running
+}
+
+pub fn Spinner.tick(mut sp: Spinner, dt: f32) -> bool {
+    if !sp.running {
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    sp.phase += step * sp.speed
+    while sp.phase >= 1.0 {
+        sp.phase -= 1.0
+    }
+    true
+}
+
+priv fn spinner_dx(i: u64) -> f32 {
+    match i {
+        0 => 1.0
+        1 => 0.7071
+        2 => 0.0
+        3 => -0.7071
+        4 => -1.0
+        5 => -0.7071
+        6 => 0.0
+        _ => 0.7071
+    }
+}
+
+priv fn spinner_dy(i: u64) -> f32 {
+    match i {
+        0 => 0.0
+        1 => 0.7071
+        2 => 1.0
+        3 => 0.7071
+        4 => 0.0
+        5 => -0.7071
+        6 => -1.0
+        _ => -0.7071
+    }
+}
+
+/// Draws an 8-dot flat activity spinner centered in `bounds` (zero trig, zero heap allocs).
+pub fn draw_spinner(mut dl: UiDrawList, bounds: UiRect, sp: Spinner, theme: UiTheme) {
+    let cx = bounds.x + bounds.w * 0.5
+    let cy = bounds.y + bounds.h * 0.5
+    let min_dim = if bounds.w < bounds.h { bounds.w } else { bounds.h }
+    let ring_r = min_dim * 0.36
+    let dot_d = min_dim * 0.22
+    let dot_r = dot_d * 0.5
+    let head = sp.phase * 8.0
+
+    for i in 0..8u64 {
+        let dist = head - i.to_f32()
+        let wrapped = if dist < 0.0 { dist + 8.0 } else { dist }
+        let alpha = if sp.running {
+            let t = 1.0 - wrapped / 8.0
+            0.18 + 0.82 * t * t
+        } else {
+            0.22
+        }
+        let px = cx + spinner_dx(i) * ring_r - dot_r
+        let py = cy + spinner_dy(i) * ring_r - dot_r
+        draw_rounded_panel(
+            mut dl,
+            UiRect.new(px, py, dot_d, dot_d),
+            dot_r,
+            theme.accent.r, theme.accent.g, theme.accent.b, alpha,
+        )
+    }
+}

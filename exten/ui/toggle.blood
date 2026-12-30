@@ -1,0 +1,139 @@
+namespace exten.ui
+
+/// Shared interactive visual state for P1 controls.
+@derive(Copy, Eq)
+pub enum WidgetState {
+    Normal
+    Pressed
+    Focused
+    Disabled
+}
+
+/// Animated binary toggle switch (`48x28 dp` pill track with sliding circular thumb).
+@derive(Copy)
+pub struct ToggleSwitch {
+    pub checked: bool
+    pub thumb_t: f32
+    pub state: WidgetState
+}
+
+pub fn ToggleSwitch.off() -> ToggleSwitch {
+    ToggleSwitch { checked: false, thumb_t: 0.0, state: .Normal }
+}
+
+pub fn ToggleSwitch.on() -> ToggleSwitch {
+    ToggleSwitch { checked: true, thumb_t: 1.0, state: .Normal }
+}
+
+pub fn ToggleSwitch.toggle(mut sw: ToggleSwitch) -> bool {
+    if sw.state is .Disabled {
+        return false
+    }
+    sw.checked = !sw.checked
+    true
+}
+
+pub fn ToggleSwitch.is_active(sw: ToggleSwitch) -> bool {
+    let target = if sw.checked { 1.0 } else { 0.0 }
+    (sw.thumb_t - target).abs() > 0.005
+}
+
+/// Smoothly advances thumb position toward `checked`; returns `true` while animating.
+pub fn ToggleSwitch.tick(mut sw: ToggleSwitch, dt: f32) -> bool {
+    let target = if sw.checked { 1.0 } else { 0.0 }
+    let diff = target - sw.thumb_t
+    if diff.abs() <= 0.005 {
+        sw.thumb_t = target
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let alpha = step * 12.0
+    let factor = if alpha > 1.0 { 1.0 } else { alpha }
+    sw.thumb_t += diff * factor
+    if (target - sw.thumb_t).abs() <= 0.005 {
+        sw.thumb_t = target
+        return false
+    }
+    true
+}
+
+pub fn toggle_touch_rect(bounds: UiRect, metrics: UiMetrics) -> UiRect {
+    metrics.ensure_touch_rect(bounds)
+}
+
+pub fn hit_test_toggle(bounds: UiRect, x: f32, y: f32, metrics: UiMetrics) -> bool {
+    metrics.ensure_touch_rect(bounds).contains(x, y)
+}
+
+priv fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn snap_toggle_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// Draws a slim flat `44x24 dp` pill toggle switch centered in `bounds` (no stroke unless focused).
+pub fn draw_toggle(mut dl: UiDrawList, bounds: UiRect, sw: ToggleSwitch, theme: UiTheme) {
+    let m = theme.metrics
+    let track_w = snap_toggle_px(m.dp(44.0))
+    let track_h = snap_toggle_px(m.dp(24.0))
+    let tx = snap_toggle_px(bounds.x + (bounds.w - track_w) * 0.5)
+    let ty = snap_toggle_px(bounds.y + (bounds.h - track_h) * 0.5)
+    let track_r = track_h * 0.5
+    let track_rect = UiRect.new(tx, ty, track_w, track_h)
+
+    let tr = if sw.state is .Disabled {
+        theme.surface.r
+    } else {
+        lerp_f32(theme.surface_alt.r, theme.accent.r, sw.thumb_t)
+    }
+    let tg = if sw.state is .Disabled {
+        theme.surface.g
+    } else {
+        lerp_f32(theme.surface_alt.g, theme.accent.g, sw.thumb_t)
+    }
+    let tb = if sw.state is .Disabled {
+        theme.surface.b
+    } else {
+        lerp_f32(theme.surface_alt.b, theme.accent.b, sw.thumb_t)
+    }
+    draw_rounded_panel(mut dl, track_rect, track_r, tr, tg, tb, 1.0)
+
+    if sw.state is .Focused {
+        draw_stroke(mut dl, track_rect, track_r, 1.5, theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+    }
+
+    let raw_pad = snap_toggle_px(m.dp(2.0))
+    let pad = if raw_pad < 2.0 { 2.0 } else { raw_pad }
+    let thumb_d = track_h - pad * 2.0
+    let travel = track_w - thumb_d - pad * 2.0
+    let thumb_x = tx + pad + travel * sw.thumb_t
+    let thumb_y = ty + pad
+    let thumb_col = if sw.state is .Disabled { theme.text_disabled } else { theme.text_primary }
+    draw_rounded_panel(
+        mut dl,
+        UiRect.new(thumb_x, thumb_y, thumb_d, thumb_d),
+        thumb_d * 0.5,
+        thumb_col.r, thumb_col.g, thumb_col.b, 1.0,
+    )
+}
+
+pub fn push_toggle_a11y(
+    mut tree: A11yTree,
+    id: u64,
+    label: str,
+    bounds: UiRect,
+    sw: ToggleSwitch,
+    metrics: UiMetrics,
+) {
+    tree.push(A11yNode {
+        id,
+        role: .Toggle,
+        label: label.clone(),
+        bounds: metrics.ensure_touch_rect(bounds),
+        enabled: !(sw.state is .Disabled),
+        focused: sw.state is .Focused,
+        checked: sw.checked,
+    })
+}

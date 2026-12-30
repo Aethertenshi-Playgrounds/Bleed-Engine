@@ -1,0 +1,276 @@
+namespace exten.ui
+
+priv fn snap_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+priv fn lerp_sel(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Binary checkbox control with smooth animated fill and inner mark scaling.
+@derive(Copy)
+pub struct Checkbox {
+    pub checked: bool
+    pub check_t: f32
+    pub state: WidgetState
+}
+
+pub fn Checkbox.unchecked() -> Checkbox {
+    Checkbox { checked: false, check_t: 0.0, state: .Normal }
+}
+
+pub fn Checkbox.checked() -> Checkbox {
+    Checkbox { checked: true, check_t: 1.0, state: .Normal }
+}
+
+pub fn Checkbox.toggle(mut cb: Checkbox) -> bool {
+    if cb.state is .Disabled {
+        return false
+    }
+    cb.checked = !cb.checked
+    true
+}
+
+pub fn Checkbox.is_active(cb: Checkbox) -> bool {
+    let target = if cb.checked { 1.0 } else { 0.0 }
+    (cb.check_t - target).abs() > 0.005
+}
+
+/// Smoothly advances check transition toward `checked`; returns `true` while animating.
+pub fn Checkbox.tick(mut cb: Checkbox, dt: f32) -> bool {
+    let target = if cb.checked { 1.0 } else { 0.0 }
+    let diff = target - cb.check_t
+    if diff.abs() <= 0.005 {
+        cb.check_t = target
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let alpha = step * 14.0
+    let factor = if alpha > 1.0 { 1.0 } else { alpha }
+    cb.check_t += diff * factor
+    if (target - cb.check_t).abs() <= 0.005 {
+        cb.check_t = target
+        return false
+    }
+    true
+}
+
+pub fn hit_test_checkbox(bounds: UiRect, x: f32, y: f32, metrics: UiMetrics) -> bool {
+    metrics.ensure_touch_rect(bounds).contains(x, y)
+}
+
+/// Draws a flat `22x22 dp` rounded checkbox with pixel-snapped symmetric inner mark.
+pub fn draw_checkbox(mut dl: UiDrawList, bounds: UiRect, cb: Checkbox, theme: UiTheme) {
+    let m = theme.metrics
+    let sz = snap_px(m.dp(22.0))
+    let bx = snap_px(bounds.x + (bounds.w - sz) * 0.5)
+    let by = snap_px(bounds.y + (bounds.h - sz) * 0.5)
+    let box_rect = UiRect.new(bx, by, sz, sz)
+    let rad = m.dp(6.0)
+    let t = cb.check_t
+
+    let fr = if cb.state is .Disabled {
+        lerp_sel(theme.surface.r, theme.surface_alt.r, t)
+    } else {
+        lerp_sel(theme.surface_alt.r, theme.accent.r, t)
+    }
+    let fg = if cb.state is .Disabled {
+        lerp_sel(theme.surface.g, theme.surface_alt.g, t)
+    } else {
+        lerp_sel(theme.surface_alt.g, theme.accent.g, t)
+    }
+    let fb = if cb.state is .Disabled {
+        lerp_sel(theme.surface.b, theme.surface_alt.b, t)
+    } else {
+        lerp_sel(theme.surface_alt.b, theme.accent.b, t)
+    }
+    draw_rounded_panel(mut dl, box_rect, rad, fr, fg, fb, 1.0)
+
+    if t < 0.99 {
+        draw_stroke(mut dl, box_rect, rad, 1.5, theme.border.r, theme.border.g, theme.border.b, 1.0 - t)
+    }
+
+    if t > 0.02 {
+        let target_mark = m.dp(10.0) * t
+        let inset = snap_px((sz - target_mark) * 0.5)
+        let mark_sz = sz - inset * 2.0
+        if mark_sz > 1.0 {
+            let mark_col = if cb.state is .Disabled { theme.text_disabled } else { theme.text_primary }
+            draw_rounded_panel(
+                mut dl,
+                UiRect.new(bx + inset, by + inset, mark_sz, mark_sz),
+                m.dp(2.5) * t,
+                mark_col.r, mark_col.g, mark_col.b, t,
+            )
+        }
+    }
+
+    if cb.state is .Focused {
+        draw_stroke(mut dl, box_rect, rad, 1.5, theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+    }
+}
+
+pub fn push_checkbox_a11y(
+    mut tree: A11yTree,
+    id: u64,
+    label: str,
+    bounds: UiRect,
+    cb: Checkbox,
+    metrics: UiMetrics,
+) {
+    tree.push(A11yNode {
+        id,
+        role: .Checkbox,
+        label: label.clone(),
+        bounds: metrics.ensure_touch_rect(bounds),
+        enabled: !(cb.state is .Disabled),
+        focused: cb.state is .Focused,
+        checked: cb.checked,
+    })
+}
+
+/// Mutually exclusive radio selection group state with smooth dot/fill transition.
+@derive(Copy)
+pub struct RadioGroup {
+    pub selected: u32
+    pub prev_selected: u32
+    pub count: u32
+    pub anim_t: f32
+    pub state: WidgetState
+}
+
+pub fn RadioGroup.new(count: u32, selected: u32) -> RadioGroup {
+    let clamped = if count == 0 {
+        0
+    } else if selected >= count {
+        count - 1
+    } else {
+        selected
+    }
+    RadioGroup {
+        selected: clamped,
+        prev_selected: clamped,
+        count,
+        anim_t: 1.0,
+        state: .Normal,
+    }
+}
+
+pub fn RadioGroup.select(mut rg: RadioGroup, index: u32) {
+    if rg.state is .Disabled || index >= rg.count || index == rg.selected {
+        return
+    }
+    rg.prev_selected = rg.selected
+    rg.selected = index
+    rg.anim_t = 0.0
+}
+
+pub fn RadioGroup.is_selected(rg: RadioGroup, index: u32) -> bool {
+    rg.selected == index
+}
+
+pub fn RadioGroup.is_active(rg: RadioGroup) -> bool {
+    rg.anim_t < 0.995
+}
+
+/// Smoothly advances radio selection transition; returns `true` while animating.
+pub fn RadioGroup.tick(mut rg: RadioGroup, dt: f32) -> bool {
+    if rg.anim_t >= 0.995 {
+        rg.anim_t = 1.0
+        rg.prev_selected = rg.selected
+        return false
+    }
+    let step = if dt < 0.0 { 0.0 } else if dt > 0.05 { 0.05 } else { dt }
+    let alpha = step * 14.0
+    let factor = if alpha > 1.0 { 1.0 } else { alpha }
+    rg.anim_t += (1.0 - rg.anim_t) * factor
+    if rg.anim_t >= 0.995 {
+        rg.anim_t = 1.0
+        rg.prev_selected = rg.selected
+        return false
+    }
+    true
+}
+
+pub fn hit_test_radio(bounds: UiRect, x: f32, y: f32, metrics: UiMetrics) -> bool {
+    metrics.ensure_touch_rect(bounds).contains(x, y)
+}
+
+/// Draws a flat `22x22 dp` circular radio button with pixel-snapped symmetric inner dot.
+pub fn draw_radio(mut dl: UiDrawList, bounds: UiRect, rg: RadioGroup, index: u32, theme: UiTheme) {
+    let m = theme.metrics
+    let sz = snap_px(m.dp(22.0))
+    let rx = snap_px(bounds.x + (bounds.w - sz) * 0.5)
+    let ry = snap_px(bounds.y + (bounds.h - sz) * 0.5)
+    let circle_rect = UiRect.new(rx, ry, sz, sz)
+    let rad = sz * 0.5
+
+    let t = if index == rg.selected {
+        rg.anim_t
+    } else if index == rg.prev_selected && rg.anim_t < 1.0 {
+        1.0 - rg.anim_t
+    } else {
+        0.0
+    }
+
+    let fr = if rg.state is .Disabled {
+        lerp_sel(theme.surface.r, theme.surface_alt.r, t)
+    } else {
+        lerp_sel(theme.surface_alt.r, theme.accent.r, t)
+    }
+    let fg = if rg.state is .Disabled {
+        lerp_sel(theme.surface.g, theme.surface_alt.g, t)
+    } else {
+        lerp_sel(theme.surface_alt.g, theme.accent.g, t)
+    }
+    let fb = if rg.state is .Disabled {
+        lerp_sel(theme.surface.b, theme.surface_alt.b, t)
+    } else {
+        lerp_sel(theme.surface_alt.b, theme.accent.b, t)
+    }
+    draw_rounded_panel(mut dl, circle_rect, rad, fr, fg, fb, 1.0)
+
+    if t < 0.99 {
+        draw_stroke(mut dl, circle_rect, rad, 1.5, theme.border.r, theme.border.g, theme.border.b, 1.0 - t)
+    }
+
+    if t > 0.02 {
+        let target_dot = m.dp(8.0) * t
+        let inset = snap_px((sz - target_dot) * 0.5)
+        let dot_d = sz - inset * 2.0
+        if dot_d > 1.0 {
+            let dot_col = if rg.state is .Disabled { theme.text_disabled } else { theme.text_primary }
+            draw_rounded_panel(
+                mut dl,
+                UiRect.new(rx + inset, ry + inset, dot_d, dot_d),
+                dot_d * 0.5,
+                dot_col.r, dot_col.g, dot_col.b, t,
+            )
+        }
+    }
+
+    if rg.state is .Focused {
+        draw_stroke(mut dl, circle_rect, rad, 1.5, theme.accent.r, theme.accent.g, theme.accent.b, 1.0)
+    }
+}
+
+pub fn push_radio_a11y(
+    mut tree: A11yTree,
+    id: u64,
+    label: str,
+    bounds: UiRect,
+    rg: RadioGroup,
+    index: u32,
+    metrics: UiMetrics,
+) {
+    tree.push(A11yNode {
+        id,
+        role: .Radio,
+        label: label.clone(),
+        bounds: metrics.ensure_touch_rect(bounds),
+        enabled: !(rg.state is .Disabled),
+        focused: rg.state is .Focused,
+        checked: rg.is_selected(index),
+    })
+}

@@ -488,3 +488,87 @@ test "screen stack push pop back button and predictive edge back gesture" {
     let sr = ScreenRoot.new(vp, ScreenInsets.zero(), m)
     let _ = run_zero_alloc_screen_step(sr, mut stack)
 }
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_p1_controls(mut dl: UiDrawList, bounds: UiRect, sp: Spinner, theme: UiTheme) {
+    dl.clear()
+    draw_progress_bar(mut dl, bounds, 0.65, theme)
+    draw_spinner(mut dl, bounds, sp, theme)
+}
+
+test "toggle switch animates thumb and respects disabled state" {
+    let sw = ToggleSwitch.off()
+    assert !sw.checked
+    assert sw.toggle()
+    assert sw.checked
+    assert sw.is_active()
+
+    for _ in 0..60 {
+        let _ = sw.tick(0.016)
+    }
+    assert !sw.is_active()
+    assert sw.thumb_t == 1.0
+
+    sw.state = .Disabled
+    assert !sw.toggle()
+    assert sw.checked
+}
+
+test "checkbox and radio group toggle select and emit a11y" {
+    let m = UiMetrics.default()
+    let cb = Checkbox.unchecked()
+    assert cb.toggle()
+    assert cb.checked
+    assert cb.is_active()
+    for _ in 0..60 {
+        let _ = cb.tick(0.016)
+    }
+    assert !cb.is_active()
+    assert cb.check_t == 1.0
+    cb.state = .Disabled
+    assert !cb.toggle()
+
+    let rg = RadioGroup.new(3, 1)
+    assert rg.is_selected(1)
+    rg.select(2)
+    assert rg.is_selected(2)
+    assert rg.is_active()
+    for _ in 0..60 {
+        let _ = rg.tick(0.016)
+    }
+    assert !rg.is_active()
+    assert rg.anim_t == 1.0
+    rg.select(99)
+    assert rg.is_selected(2)
+
+    let tree = A11yTree.with_capacity(4)
+    let r = UiRect.new(0.0, 0.0, 48.0, 48.0)
+    push_checkbox_a11y(mut tree, 1, "Auto sync", r, cb, m)
+    push_radio_a11y(mut tree, 2, "High quality", r, rg, 2, m)
+    assert tree.len() == 2
+    assert tree.nodes[0].role is .Checkbox
+    assert tree.nodes[1].role is .Radio
+    assert tree.nodes[1].checked
+}
+
+test "slider maps pointer x clamps and snaps to step" {
+    let track = UiRect.new(100.0, 0.0, 200.0, 20.0)
+    let s = Slider.stepped(0.0, 100.0, 20.0, 25.0)
+    assert s.value == 25.0
+
+    s.set_from_x(190.0, track)
+    assert s.value == 50.0
+    s.set_from_x(500.0, track)
+    assert s.value == 100.0
+    s.set_from_x(-50.0, track)
+    assert s.value == 0.0
+}
+
+test "progress bar and spinner draw quads with zero heap allocs" {
+    let theme = UiTheme.dark(UiMetrics.default())
+    let dl = UiDrawList.with_capacity(16)
+    let sp = Spinner.new()
+    assert sp.tick(0.016)
+    run_zero_alloc_p1_controls(mut dl, UiRect.new(0.0, 0.0, 200.0, 16.0), sp, theme)
+    assert dl.len() == 10
+}
